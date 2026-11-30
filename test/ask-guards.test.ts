@@ -54,9 +54,14 @@ it.each(["second answer", "withdraw", "extra answer key"] as const)(
       expect(fixture.result()).toBeUndefined();
       // The answer went back as the asking call's result, so the closed outcome
       // names that call for a client to show the answer where it stands.
-      await expect
-        .poll(async () => JSON.stringify(await command.call("list", {})))
-        .toContain('"toolCallId":"tool:');
+      // Let the turn deliver the answer and finish: the closed outcome is
+      // recorded when the asking call's tool result commits, which the runtime
+      // does as it runs, so wait for the turn itself rather than for a clock.
+      await vi.advanceTimersByTimeAsync(1_000);
+      await running;
+      expect(JSON.stringify(await command.call("list", {}))).toContain(
+        '"toolCallId":"tool:',
+      );
       if (race === "second answer")
         expect(
           await command.call("answer", {
@@ -73,8 +78,6 @@ it.each(["second answer", "withdraw", "extra answer key"] as const)(
           status: "answered",
         });
       }
-      await vi.advanceTimersByTimeAsync(1_000);
-      await running;
       expect(fixture.result()).toEqual({ status: "answered", answers });
       const snapshot = await session.read();
       expect(snapshot.attention).toEqual([]);

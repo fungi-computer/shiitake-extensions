@@ -1,5 +1,11 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.15.14
+
+### Patch Changes
+
+- @fungi.computer/shiitake@0.24.12
+
 ## 0.15.13
 
 ### Patch Changes

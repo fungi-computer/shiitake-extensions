@@ -10,6 +10,16 @@
 
 ## Type Aliases
 
+### QuestionWrite
+
+```ts
+type QuestionWrite = Schema.Schema.Type<typeof QuestionWrite>;
+```
+
+One proposed write in the question tool.
+
+---
+
 ### Question
 
 ```ts
@@ -130,6 +140,32 @@ The bounds on a question set, shared by this contract and the ask tool's input.
 
 ---
 
+### QuestionWrite
+
+```ts
+const QuestionWrite: Struct<{
+  binding: String;
+  method: String;
+  input: Codec<Json, Json, never, never>;
+}>;
+```
+
+A proposed App write; the host resolves its binding and decodes its input.
+
+---
+
+### QuestionApproval
+
+```ts
+const QuestionApproval: Struct<{
+  key: String;
+}>;
+```
+
+The host's admission identity, never accepted from the ask tool.
+
+---
+
 ### Question
 
 ```ts
@@ -141,6 +177,18 @@ const Question: Struct<{
     Struct<{
       label: String;
       description: String;
+      approves: optionalKey<
+        Struct<{
+          binding: String;
+          method: String;
+          input: Codec<Json, Json, never, never>;
+        }>
+      >;
+      approval: optionalKey<
+        Struct<{
+          key: String;
+        }>
+      >;
     }>
   >;
   multiple: optionalKey<Boolean>;
@@ -163,6 +211,18 @@ const Questions: $Array<
       Struct<{
         label: String;
         description: String;
+        approves: optionalKey<
+          Struct<{
+            binding: String;
+            method: String;
+            input: Codec<Json, Json, never, never>;
+          }>
+        >;
+        approval: optionalKey<
+          Struct<{
+            key: String;
+          }>
+        >;
       }>
     >;
     multiple: optionalKey<Boolean>;
@@ -179,41 +239,39 @@ Bounded question set with distinct question identities.
 ```ts
 const OpenAsk: Struct<{
   askId: String;
-  waitingOn: optionalKey<
-    Struct<{
-      agentId: NonEmptyString;
-      sessionId: NonEmptyString;
-      name: NonEmptyString;
-    }>
-  >;
-  escalated: optionalKey<
-    Struct<{
-      by: Struct<{
+  waitingOn: optionalKey<Struct<{
+     agentId: NonEmptyString;
+     sessionId: NonEmptyString;
+     name: NonEmptyString;
+  }>>;
+  escalated: optionalKey<Struct<{
+     by: Struct<{
         agentId: NonEmptyString;
         sessionId: NonEmptyString;
         name: NonEmptyString;
-      }>;
-      reason: Literals<
-        readonly ["escalated", "sender_archived", "sender_absent"]
-      >;
-      note: optionalKey<String>;
-    }>
-  >;
+     }>;
+     reason: Literals<readonly ["escalated", "sender_archived", "sender_absent"]>;
+     note: optionalKey<String>;
+  }>>;
   toolCallId: optionalKey<String>;
-  questions: $Array<
-    Struct<{
-      id: String;
-      header: String;
-      question: String;
-      options: $Array<
-        Struct<{
-          label: String;
-          description: String;
-        }>
-      >;
-      multiple: optionalKey<Boolean>;
-    }>
-  >;
+  questions: $Array<Struct<{
+     id: String;
+     header: String;
+     question: String;
+     options: $Array<Struct<{
+        label: String;
+        description: String;
+        approves: optionalKey<Struct<{
+           binding: ...;
+           method: ...;
+           input: ...;
+        }>>;
+        approval: optionalKey<Struct<{
+           key: ...;
+        }>>;
+     }>>;
+     multiple: optionalKey<Boolean>;
+  }>>;
   status: Literals<readonly ["live", "parked"]>;
   createdAt: Number;
   expiresAt: NullOr<Number>;
@@ -473,6 +531,8 @@ const AskProjection: Struct<{
         options: $Array<Struct<{
            label: ...;
            description: ...;
+           approves: ...;
+           approval: ...;
         }>>;
         multiple: optionalKey<Boolean>;
      }>>;
@@ -652,6 +712,14 @@ host.
 | `commands.answerFlow.scope`                   | `"session"`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `"session"`            | The Session owns its asks and replies.                                                                      |
 | `commands.answerFlow.input`                   | `Union`\<readonly \[`Struct`\<\{ `askId`: `String`; `requestId`: `String`; `index`: `Number`; `answers`: `$Record`\<`String`, `Struct`\<\{ `selected`: `$Array`\<...\>; `text`: `optionalKey`\<...\>; \}\>\>; `stage`: `Literal`\<`"decision"`\>; `answer`: `Struct`\<\{ `selected`: `$Array`\<`String`\>; `text`: `optionalKey`\<`String`\>; \}\>; \}\>, `Struct`\<\{ `askId`: `String`; `toolCallId`: `optionalKey`\<`String`\>; \}\>, `Struct`\<\{ \}\>\]\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | `AnswerFlowInput`      | Decode the current answer-draft step.                                                                       |
 | `commands.answerFlow.output`                  | `declare`\<`WhistleCatalogStepV1`, `WhistleCatalogStepV1`\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `CatalogStep`          | Return the next human conversation step.                                                                    |
+| `commands.memberRespond`                      | `object`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | -                      | Hub-only member answer; member identity comes from authenticated ingress.                                   |
+| `commands.memberRespond.scope`                | `"session"`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `"session"`            | The Session owns the question and its consent.                                                              |
+| `commands.memberRespond.input`                | `Union`\<readonly \[`Struct`\<\{ `memberId`: `String`; `command`: `Literal`\<`"answerFlow"`\>; `input`: `Union`\<readonly \[`Struct`\<\{ `askId`: ...; `requestId`: ...; `index`: ...; `answers`: ...; `stage`: ...; `answer`: ...; \}\>, `Struct`\<\{ `askId`: ...; `toolCallId`: ...; \}\>, `Struct`\<\{ \}\>\]\>; \}\>, `Struct`\<\{ `memberId`: `String`; `command`: `Literal`\<`"answer"`\>; `input`: `Struct`\<\{ `askId`: `String`; `requestId`: `String`; `answers`: `$Record`\<`String`, `Struct`\<...\>\>; \}\>; \}\>, `Struct`\<\{ `memberId`: `String`; `command`: `Literal`\<`"decline"`\>; `input`: `Struct`\<\{ `askId`: `String`; `requestId`: `String`; `note`: `optionalKey`\<`String`\>; \}\>; \}\>\]\>                                                                                                                                                                                                                                                                                                                                                                                     | -                      | Authenticate the member separately from the decoded answer command.                                         |
+| `commands.memberRespond.output`               | `Union`\<readonly \[`declare`\<`WhistleCatalogStepV1`, `WhistleCatalogStepV1`\>, `Union`\<readonly \[`Struct`\<\{ `result`: `Literal`\<`"accepted"`\>; `via`: `Literals`\<readonly \[..., ...\]\>; `commandId`: `optionalKey`\<`String`\>; \}\>, `Struct`\<\{ `result`: `Literal`\<`"closed"`\>; `status`: `Literals`\<readonly \[..., ..., ..., ..., ..., ...\]\>; \}\>, `Struct`\<\{ `result`: `Literal`\<`"not_found"`\>; \}\>\]\>\]\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | -                      | Next conversation step or terminal answer result.                                                           |
+| `commands.consumeApproval`                    | `object`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | -                      | Hub-only atomic consumption of one member's exact-call consent.                                             |
+| `commands.consumeApproval.scope`              | `"session"`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `"session"`            | Consent cannot cross Session boundaries.                                                                    |
+| `commands.consumeApproval.input`              | `Struct`\<\{ `key`: `String`; \}\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | -                      | Exact admitted call whose consent is requested.                                                             |
+| `commands.consumeApproval.output`             | `Union`\<readonly \[`Struct`\<\{ `kind`: `Literal`\<`"absent"`\>; \}\>, `Struct`\<\{ `kind`: `Literal`\<`"refused"`\>; `cause`: `String`; \}\>, `Struct`\<\{ `kind`: `Literal`\<`"approved"`\>; `memberId`: `String`; \}\>\]\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | -                      | Atomic single-use result, including the verified approving member.                                          |
 | `commands.answer`                             | `object`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | -                      | Submit a person's completed answers.                                                                        |
 | `commands.answer.scope`                       | `"session"`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `"session"`            | The Session owns this ask.                                                                                  |
 | `commands.answer.input`                       | `Struct`\<\{ `askId`: `String`; `requestId`: `String`; `answers`: `$Record`\<`String`, `Struct`\<\{ `selected`: `$Array`\<`String`\>; `text`: `optionalKey`\<`String`\>; \}\>\>; \}\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | `AnswerInput`          | Decode the answer submission.                                                                               |

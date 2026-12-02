@@ -35,6 +35,23 @@ export const questionLimits = Object.freeze({
   /** Most questions in one call. */
   questionsMax: 4,
 });
+/** A proposed App write; the host resolves its binding and decodes its input. */
+export const QuestionWrite = Schema.Struct({
+  /** App binding visible to this Agent. */
+  binding: text(128),
+  /** Declared App method to approve. */
+  method: text(128),
+  /** Proposed JSON input, decoded by the App method schema. */
+  input: Schema.Json,
+});
+/** The host's admission identity, never accepted from the ask tool. */
+export const QuestionApproval = Schema.Struct({
+  /** Host digest of the admitted exact call and authority. */
+  key: text(256),
+});
+/** One proposed write in the question tool. */
+export type QuestionWrite = Schema.Schema.Type<typeof QuestionWrite>;
+
 /** A decision question: first option is recommended, free text belongs to the host. */
 export const Question = Schema.Struct({
   /** Identity used to associate this question with its answer. */
@@ -50,6 +67,10 @@ export const Question = Schema.Struct({
       label: text(questionLimits.labelMax),
       /** Explanation of the choice's trade-off. */
       description: text(questionLimits.descriptionMax),
+      /** Proposed write, admitted before the question is recorded. */
+      approves: Schema.optionalKey(QuestionWrite),
+      /** Host-authored exact-call identity, absent from model input. */
+      approval: Schema.optionalKey(QuestionApproval),
     }),
   ).check(
     Schema.isMinLength(questionLimits.optionsMin),
@@ -353,6 +374,69 @@ export const questionContract = {
       input: AnswerFlowInput,
       /** Return the next human conversation step. */
       output: CatalogStep,
+    },
+    /** Hub-only member answer; member identity comes from authenticated ingress. */
+    memberRespond: {
+      /** The Session owns the question and its consent. */
+      scope: "session",
+      /** Authenticate the member separately from the decoded answer command. */
+      input: Schema.Union([
+        Schema.Struct({
+          /** Member established by trusted Hub ingress. */
+          memberId: text(256),
+          /** Advance the question's answer conversation. */
+          command: Schema.Literal("answerFlow"),
+          /** Current answer conversation step. */
+          input: AnswerFlowInput,
+        }),
+        Schema.Struct({
+          /** Member established by trusted Hub ingress. */
+          memberId: text(256),
+          /** Submit the completed answer directly. */
+          command: Schema.Literal("answer"),
+          /** Selected options for the question. */
+          input: AnswerInput,
+        }),
+        Schema.Struct({
+          /** Member established by trusted Hub ingress. */
+          memberId: text(256),
+          /** Decline without granting consent. */
+          command: Schema.Literal("decline"),
+          /** Question to decline and optional reason. */
+          input: DeclineInput,
+        }),
+      ]),
+      /** Next conversation step or terminal answer result. */
+      output: Schema.Union([CatalogStep, HumanResult]),
+    },
+    /** Hub-only atomic consumption of one member's exact-call consent. */
+    consumeApproval: {
+      /** Consent cannot cross Session boundaries. */
+      scope: "session",
+      /** Exact admitted call whose consent is requested. */
+      input: Schema.Struct({
+        /** Host digest of the call and its live authority. */
+        key: text(256),
+      }),
+      /** Atomic single-use result, including the verified approving member. */
+      output: Schema.Union([
+        Schema.Struct({
+          /** No recorded member consent matches this call. */
+          kind: Schema.Literal("absent"),
+        }),
+        Schema.Struct({
+          /** Recorded consent cannot be used. */
+          kind: Schema.Literal("refused"),
+          /** Actual expiry or prior-consumption reason. */
+          cause: Schema.String,
+        }),
+        Schema.Struct({
+          /** Consent was consumed by this invocation. */
+          kind: Schema.Literal("approved"),
+          /** Member whose current access must authorize the write. */
+          memberId: text(256),
+        }),
+      ]),
     },
     /** Submit a person's completed answers. */
     answer: {

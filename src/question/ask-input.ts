@@ -44,6 +44,13 @@ export const questionAskInput = z.strictObject({
                 .min(1)
                 .max(questionLimits.labelMax)
                 .regex(visible, "Option label must not be blank."),
+              approves: z
+                .strictObject({
+                  binding: z.string().min(1).max(128),
+                  method: z.string().min(1).max(128),
+                  input: z.json(),
+                })
+                .optional(),
               description: z
                 .string()
                 .min(1)

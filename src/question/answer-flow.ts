@@ -78,14 +78,19 @@ function promptQuestion(
       maxLength: 4_000,
     },
   };
+  const prompt = nextQuestion.options.some(
+    (option) => option.approval !== undefined,
+  )
+    ? { ...base, submitOnSelect: true as const }
+    : base;
   // Only present fields travel: the wire is JSON, which has no undefined.
   const numbered =
     total > 1
       ? {
-          ...base,
+          ...prompt,
           summary: `Question ${String(next.index + 1)} of ${String(total)}`,
         }
-      : base;
+      : prompt;
   return ask(
     nextQuestion.multiple === true ? { ...numbered, multiple: true } : numbered,
     { stage: "decision", ...next },

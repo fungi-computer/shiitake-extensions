@@ -39,6 +39,8 @@ import {
   recentOutcomeLimit,
   AnswerFlowInput,
   hubApprovalCaller,
+  type QuestionWrite,
+  type Question,
 } from "./contract.js";
 import {
   advanceAnswerFlow,
@@ -59,7 +61,7 @@ const config = {
   routesToSender: false,
   idle: "Need a person's decision? forage.describe({path:'question'}) first.",
   guide:
-    "Question tools: ask, withdraw. Use question.ask for decisions that need a person's answer. Put the recommended option first; do not add Other, since free text is always available. Use credential tools for secrets. While a question is parked, finish independent work and end the turn.",
+    "Question tools: ask, withdraw. An option may carry approves: {binding, method, input} for one member-scope App write. The Hub replaces its visible words; only a member selection authorizes the exact next call, once. Declined or expired means move on without retrying. Use question.ask for decisions that need a person's answer. Put the recommended option first; do not add Other, since free text is always available. Use credential tools for secrets. While a question is parked, finish independent work and end the turn.",
   askDescription:
     'Ask a person one or more questions; options follow the question module rules. Limits: 1 to 4 questions with distinct ids; each has an id (lowercase letters and digits, starting with a letter, words joined by - _ or ., at most 32 characters), a header (a short label, at most 12 characters), a question (at most 1000), and 2 to 4 options with distinct labels, each a label (at most 60) and a description (at most 300). No text may be blank. The call waits up to 90 seconds for the answer, then parks: end your turn and the answer arrives later as a follow-up (mode "continue" parks at once). Asking the same question again joins the open one. When another Agent sent you this work, your question goes to that Agent first and always parks: end your turn, and its answer arrives as a follow-up.',
 };
@@ -142,6 +144,15 @@ const Receipt = Schema.Struct({
   result: AgentAnswerResult,
 });
 const collections = {
+  consents: defineCollection(
+    Schema.Struct({
+      id: Schema.String,
+      memberId: Schema.String,
+      expiresAt: Schema.Number,
+      consumed: Schema.Boolean,
+    }),
+    { key: (row) => row.id, index: () => null },
+  ),
   deliveries: defineCollection(
     Schema.Struct({
       id: Schema.String,
@@ -205,7 +216,11 @@ function questionDigest(
           question.id,
           question.header,
           question.question,
-          question.options.map((option) => [option.label, option.description]),
+          question.options.map((option) => [
+            option.label,
+            option.description,
+            option.approval?.key ?? null,
+          ]),
           question.multiple ?? false,
         ]),
       ]),
@@ -766,6 +781,29 @@ function respond(ctx: Context, sessionId: string, input: ResponseInput) {
     const row = found.value;
     if (row.pending !== null)
       return yield* record({ result: "closed", status: row.pending.status });
+    if (
+      row.questions.some((question) =>
+        question.options.some((option) => option.approval !== undefined),
+      ) &&
+      row.expiry !== null &&
+      row.expiry.at <= (yield* Clock.currentTimeMillis)
+    ) {
+      yield* expireAsk(ctx, row, yield* Clock.currentTimeMillis);
+      return yield* record({ result: "closed", status: "expired" });
+    }
+    if (
+      input.kind === "agent_answer" &&
+      row.questions.some((question) =>
+        question.options.some((option) => option.approval !== undefined),
+      )
+    )
+      return yield* Effect.fail(
+        new ExtensionCommandError({
+          reason: "rejected",
+          message:
+            "Only an authenticated Team member can answer this approval card.",
+        }),
+      );
     // A person may always answer; an Agent only when the ask waits on it.
     if (input.kind === "agent_answer" && !waitsOn(row, input.caller.agentId))
       // A refusal changes nothing, so it must not spend the request id.
@@ -797,8 +835,54 @@ function respondPerson(
   ctx: Context,
   sessionId: string,
   input: Exclude<ResponseInput, { kind: "agent_answer" }>,
+  memberId?: string,
 ) {
-  return respond(ctx, sessionId, input).pipe(
+  return Effect.gen(function* () {
+    const found = yield* ctx.state.asks.get(input.askId);
+    const row = Option.getOrNull(found);
+    const approvals =
+      row?.questions.flatMap((question) =>
+        question.options.filter(
+          (option) =>
+            option.approval !== undefined &&
+            input.kind === "answer" &&
+            input.answers[question.id]?.selected.includes(option.label),
+        ),
+      ) ?? [];
+    if (
+      row?.questions.some((question) =>
+        question.options.some((option) => option.approval !== undefined),
+      ) &&
+      memberId === undefined
+    )
+      return yield* Effect.fail(
+        new ExtensionCommandError({
+          reason: "rejected",
+          message: "Only an authenticated Team member can approve this change.",
+        }),
+      );
+    const result = yield* respond(ctx, sessionId, input);
+    if (
+      result.result === "accepted" &&
+      row?.sessionId === sessionId &&
+      row.pending === null &&
+      memberId !== undefined &&
+      row.expiry !== null
+    ) {
+      for (const option of approvals) {
+        if (option.approval === undefined) continue;
+        const id = consentId(sessionId, option.approval.key);
+        yield* ctx.state.consents.put({
+          id,
+          memberId,
+          expiresAt: row.expiry.at,
+          consumed: false,
+        });
+        yield* ctx.timers.set(`consent:${id}`, row.expiry.at);
+      }
+    }
+    return result;
+  }).pipe(
     Effect.flatMap((result) =>
       result.result === "refused"
         ? Effect.fail(
@@ -1190,6 +1274,7 @@ function answerFlow(
   ctx: Context,
   sessionId: string,
   input: Schema.Schema.Type<typeof AnswerFlowInput>,
+  memberId?: string,
 ) {
   return Effect.gen(function* () {
     const selection = yield* chooseQuestion(
@@ -1208,7 +1293,7 @@ function answerFlow(
         type: "info",
         message: "That question is no longer available.",
       });
-    return yield* answerQuestion(ctx, sessionId, row, input);
+    return yield* answerQuestion(ctx, sessionId, row, input, memberId);
   });
 }
 
@@ -1218,8 +1303,22 @@ function answerQuestion(
   sessionId: string,
   row: AskRow | Schema.Schema.Type<typeof ClosedAsk>,
   input: FlowInput,
+  memberId?: string,
 ) {
   return Effect.gen(function* () {
+    if (
+      row.questions.some((question) =>
+        question.options.some((option) => option.approval !== undefined),
+      ) &&
+      "stage" in input &&
+      (input.index !== 0 || Object.keys(input.answers).length !== 0)
+    )
+      return yield* Effect.fail(
+        new ExtensionCommandError({
+          reason: "invalid",
+          message: "This approval requires your own choice on this card.",
+        }),
+      );
     const outcome = yield* advanceAnswerFlow(
       {
         askId: row.askId,
@@ -1232,12 +1331,17 @@ function answerQuestion(
       input,
     );
     if (outcome.type === "step") return outcome.step;
-    const result = yield* respondPerson(ctx, sessionId, {
-      kind: "answer",
-      askId: outcome.askId,
-      requestId: outcome.requestId,
-      answers: outcome.answers,
-    });
+    const result = yield* respondPerson(
+      ctx,
+      sessionId,
+      {
+        kind: "answer",
+        askId: outcome.askId,
+        requestId: outcome.requestId,
+        answers: outcome.answers,
+      },
+      memberId,
+    );
     return answerNotice(result);
   });
 }
@@ -1249,7 +1353,11 @@ function contentKey(questions: AskRow["questions"]): string {
       question.id,
       question.header,
       question.question,
-      question.options.map((option) => [option.label, option.description]),
+      question.options.map((option) => [
+        option.label,
+        option.description,
+        option.approval?.key ?? null,
+      ]),
       question.multiple ?? false,
     ]),
   );
@@ -1343,14 +1451,86 @@ function answerCatalog(available: boolean) {
   ]);
 }
 
+const consentId = (sessionId: string, key: string) =>
+  createHash("sha256")
+    .update(JSON.stringify([sessionId, key]))
+    .digest("hex");
+
+/** Host admission for a proposed write; no model-supplied prose is returned. */
+export type QuestionApprovalSource = Readonly<{
+  /** Admit the exact call against current App and member-scope authority. */
+  prepare: (
+    sessionId: string,
+    write: QuestionWrite,
+  ) => Promise<
+    Readonly<{
+      /** Digest binding the call to its current authority. */
+      key: string;
+      /** Action label derived from the admitted App's metadata. */
+      label: string;
+      /** Complete canonical input shown to the approving member. */
+      description: string;
+    }>
+  >;
+}>;
+
+/** Admit proposed writes before recording or displaying any question. */
+async function admitQuestions(
+  sessionId: string,
+  questions: z.output<typeof questionAskInput>["questions"],
+  source?: QuestionApprovalSource,
+) {
+  if (
+    questions.length !== 1 &&
+    questions.some((question) =>
+      question.options.some((option) => option.approves !== undefined),
+    )
+  )
+    throw new Error("An approval card must contain exactly one question.");
+  const result: Question[] = [];
+  for (const question of questions) {
+    const options = [];
+    for (const option of question.options) {
+      if (option.approves === undefined) {
+        options.push({ label: option.label, description: option.description });
+        continue;
+      }
+      if (source === undefined)
+        throw new Error("This host cannot admit approval-backed questions.");
+      const admitted = await source.prepare(sessionId, option.approves);
+      options.push({
+        label: admitted.label,
+        description: admitted.description,
+        approves: option.approves,
+        approval: { key: admitted.key },
+      });
+    }
+    const approval = options.some((option) => "approval" in option);
+    if (approval && question.multiple)
+      throw new Error("Approve one change at a time.");
+    result.push(
+      approval
+        ? {
+            ...question,
+            header: "Approval",
+            question: "Approve this change?",
+            options,
+          }
+        : { ...question, options },
+    );
+  }
+  return result;
+}
+
 /** One durable question owner over the ordinary extension doors. */
 export function questionExtensionFor(
   routesToSender: boolean,
+  approvals?: QuestionApprovalSource,
 ): RosteredExtensionV0 {
   const extensionConfig = { ...config, routesToSender };
   return defineExtension({
     id: questionContract.id,
-    version: "2.0.0",
+    version: "2.1.0",
   })
     .config(extensionConfig)
     .state({ version: 1, migrations: {}, collections })
@@ -1398,6 +1578,16 @@ export function questionExtensionFor(
                   ? "unknown"
                   : yield* ctx.recipientStatus(recipient);
               return Effect.gen(function* () {
+                if (timer.key.startsWith("consent:")) {
+                  const id = timer.key.slice(8);
+                  const consent = yield* ctx.state.consents.get(id);
+                  if (
+                    Option.isSome(consent) &&
+                    consent.value.expiresAt <= timer.firedAt
+                  )
+                    yield* ctx.state.consents.remove(id);
+                  return;
+                }
                 if (timer.key.startsWith("check:")) {
                   const row = yield* ctx.state.asks.get(timer.key.slice(6));
                   if (
@@ -1464,6 +1654,113 @@ export function questionExtensionFor(
       commands: {
         specs: questionContract.commands,
         handlers: (ctx) => ({
+          memberRespond: {
+            prepare: ({ sessionId, input, caller }) =>
+              Effect.gen(function* () {
+                yield* requireHub(caller);
+                const flow = input.input;
+                const now = yield* Clock.currentTimeMillis;
+                if (input.command !== "decline" && "askId" in flow) {
+                  const found = ctx.state.read(({ asks }) =>
+                    asks.get(flow.askId),
+                  );
+                  if (
+                    Option.isSome(found) &&
+                    found.value.sessionId === sessionId &&
+                    found.value.pending === null &&
+                    (found.value.expiry === null || found.value.expiry.at > now)
+                  ) {
+                    for (const question of found.value.questions)
+                      for (const option of question.options) {
+                        const selected =
+                          input.command === "answer"
+                            ? input.input.answers[
+                                question.id
+                              ]?.selected.includes(option.label)
+                            : "stage" in input.input &&
+                              found.value.questions[input.input.index]?.id ===
+                                question.id &&
+                              input.input.answer.selected.includes(
+                                option.label,
+                              );
+                        if (option.approval === undefined || !selected)
+                          continue;
+                        const write = option.approves;
+                        if (write === undefined || approvals === undefined)
+                          return yield* Effect.fail(
+                            new ExtensionCommandError({
+                              reason: "rejected",
+                              message:
+                                "This host cannot verify the App approval.",
+                            }),
+                          );
+                        const checked = yield* Effect.tryPromise({
+                          try: () => approvals.prepare(sessionId, write),
+                          catch: (cause) =>
+                            new ExtensionCommandError({
+                              reason: "rejected",
+                              message:
+                                cause instanceof Error
+                                  ? cause.message
+                                  : "The App approval could not be verified.",
+                            }),
+                        });
+                        if (checked.key !== option.approval.key)
+                          return yield* Effect.fail(
+                            new ExtensionCommandError({
+                              reason: "rejected",
+                              message:
+                                "The App or its permissions changed since this card was shown. Ask for a new card.",
+                            }),
+                          );
+                      }
+                  }
+                }
+                switch (input.command) {
+                  case "answerFlow":
+                    return answerFlow(
+                      ctx,
+                      sessionId,
+                      input.input,
+                      input.memberId,
+                    );
+                  case "answer":
+                    return respondPerson(
+                      ctx,
+                      sessionId,
+                      { kind: "answer", ...input.input },
+                      input.memberId,
+                    );
+                  case "decline":
+                    return respondPerson(
+                      ctx,
+                      sessionId,
+                      { kind: "decline", ...input.input },
+                      input.memberId,
+                    );
+                }
+              }),
+          },
+          consumeApproval: ({ sessionId, input, caller }) =>
+            Effect.gen(function* () {
+              yield* requireHub(caller);
+              const id = consentId(sessionId, input.key);
+              const found = yield* ctx.state.consents.get(id);
+              if (Option.isNone(found)) return { kind: "absent" as const };
+              const row = found.value;
+              if (row.expiresAt <= (yield* Clock.currentTimeMillis))
+                return {
+                  kind: "refused" as const,
+                  cause: "That approval has expired.",
+                };
+              if (row.consumed)
+                return {
+                  kind: "refused" as const,
+                  cause: "That approval has already been used.",
+                };
+              yield* ctx.state.consents.put({ ...row, consumed: true });
+              return { kind: "approved" as const, memberId: row.memberId };
+            }),
           answerFlow: ({ sessionId, input }) =>
             answerFlow(ctx, sessionId, input),
           answer: ({ sessionId, input }) =>
@@ -1633,10 +1930,22 @@ export function questionExtensionFor(
                         waitingOn === null
                           ? "unknown"
                           : yield* ctx.recipientStatus(waitingOn);
+                      const prepared = yield* Effect.tryPromise({
+                        try: () =>
+                          admitQuestions(sessionId, value.questions, approvals),
+                        catch: (cause) =>
+                          new ExtensionCommandError({
+                            reason: "rejected",
+                            message:
+                              cause instanceof Error
+                                ? cause.message
+                                : "The App approval could not be admitted.",
+                          }),
+                      });
                       return Effect.gen(function* () {
                         const questions = yield* Schema.decodeUnknownEffect(
                           Questions,
-                        )(value.questions).pipe(
+                        )(prepared).pipe(
                           Effect.mapError(
                             () =>
                               new ExtensionCommandError({
@@ -1646,6 +1955,17 @@ export function questionExtensionFor(
                               }),
                           ),
                         );
+                        const needsApproval = questions.some((question) =>
+                          question.options.some(
+                            (option) => option.approval !== undefined,
+                          ),
+                        );
+                        const expiry = needsApproval
+                          ? {
+                              action: "stop" as const,
+                              afterMinutes: value.onExpire?.afterMinutes ?? 30,
+                            }
+                          : value.onExpire;
                         const digest = questionDigest(
                           sessionId,
                           workId,
@@ -1668,10 +1988,10 @@ export function questionExtensionFor(
                           workId,
                           digest,
                           contentKey(questions),
-                          value.onExpire !== undefined
+                          expiry !== undefined
                             ? JSON.stringify([
-                                value.onExpire.action,
-                                value.onExpire.afterMinutes,
+                                expiry.action,
+                                expiry.afterMinutes,
                               ])
                             : "none",
                           invocation.toolCallId,
@@ -1733,11 +2053,10 @@ export function questionExtensionFor(
                           createdAt: now,
                           toolCallId: invocation.toolCallId,
                           expiry:
-                            value.onExpire !== undefined
+                            expiry !== undefined
                               ? {
-                                  at:
-                                    now + value.onExpire.afterMinutes * 60_000,
-                                  action: value.onExpire.action,
+                                  at: now + expiry.afterMinutes * 60_000,
+                                  action: expiry.action,
                                 }
                               : null,
                         };

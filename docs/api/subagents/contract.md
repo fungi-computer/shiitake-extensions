@@ -105,6 +105,8 @@ const Subagent: Struct<{
         options: $Array<Struct<{
            label: ...;
            description: ...;
+           approves: ...;
+           approval: ...;
         }>>;
         multiple: optionalKey<Boolean>;
      }>>;

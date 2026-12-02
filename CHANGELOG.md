@@ -1,5 +1,22 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.16.0
+
+### Minor Changes
+
+- Changes since 0.15.14:
+
+  - fix(approvals): normalize ordinary question options at admission
+  - feat(approvals): authorize exact member writes with a card tap
+
+### Patch Changes
+
+- Updated dependencies
+  - @fungi.computer/whistle@0.4.0
+  - @fungi.computer/shiitake@0.24.13
+  - @fungi.computer/knapsack@0.4.45
+  - @fungi.computer/mycelium@0.5.14
+
 ## 0.15.14
 
 ### Patch Changes

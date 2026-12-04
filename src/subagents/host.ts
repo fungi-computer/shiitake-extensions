@@ -1,8 +1,8 @@
 import type {
   SessionSummaryRow,
-  ShiitakeAgent,
-  ShiitakeSession,
-} from "@fungi.computer/shiitake";
+  SessionAgent,
+  Session,
+} from "@fungi.computer/session-wire";
 import {
   defineExtension,
   type ExtensionGrantV0,
@@ -38,11 +38,11 @@ export type SubagentRecord = Readonly<{
 /** Owner reads used for status and exact delegated command settlement. */
 export type SubagentAgent = Readonly<{
   /** Read the child's owner-ordered conversation summaries. */
-  listSessions: ShiitakeAgent["listSessions"];
+  listSessions: SessionAgent["listSessions"];
   /** Open the read-only view of a selected child conversation. */
   session: (
     sessionId: string,
-  ) => Pick<ShiitakeSession, "read" | "readSettlement" | "extension">;
+  ) => Pick<Session, "read" | "readSettlement" | "extension">;
 }>;
 
 /**

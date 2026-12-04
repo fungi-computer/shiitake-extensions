@@ -1,7 +1,7 @@
 import {
   bindAgentExtension,
   bindSessionExtension,
-} from "@fungi.computer/shiitake/client";
+} from "@fungi.computer/session-wire";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vitest";
 import { AlmanacProjection, almanacContract } from "../src/almanac/contract.js";

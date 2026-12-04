@@ -1,10 +1,11 @@
 import { clientContributionSchemaV1 } from "@fungi.computer/shiitake/client-entry";
-import { bindSessionExtension } from "@fungi.computer/shiitake/client";
+import { bindSessionExtension } from "@fungi.computer/session-wire";
+import { defineExtension } from "@fungi.computer/shiitake/extensions";
 import {
-  defineExtension,
   ExtensionId,
   type CommandsV0,
-} from "@fungi.computer/shiitake/extensions";
+} from "@fungi.computer/session-wire/extension-contract";
+
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";

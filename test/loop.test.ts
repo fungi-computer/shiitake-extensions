@@ -8,8 +8,8 @@ import { fromTypedSandbox } from "@fungi.computer/mycelium/typed-sandbox";
 import {
   bindAgentExtension,
   bindSessionExtension,
-} from "@fungi.computer/shiitake/client";
-import { ShiitakeError } from "@fungi.computer/shiitake";
+} from "@fungi.computer/session-wire";
+import { ShiitakeError } from "@fungi.computer/session-wire";
 import type { ShiitakeEffectOptions } from "@fungi.computer/shiitake/effect";
 import * as Effect from "effect/Effect";
 import { afterEach, expect, it, vi } from "vitest";

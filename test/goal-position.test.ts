@@ -1,4 +1,4 @@
-import { bindSessionExtension } from "@fungi.computer/shiitake/client";
+import { bindSessionExtension } from "@fungi.computer/session-wire";
 import { expect, it } from "vitest";
 import { goalContract } from "../src/goal/contract.js";
 import { goalExtension } from "../src/goal/host.js";

@@ -6,13 +6,16 @@ import {
   ExtensionCommandError,
   type RosteredExtensionV0,
   type ExtensionContextV0,
-  type ExtensionCommandCallerV0,
+  type SettledRunV0,
+} from "@fungi.computer/shiitake/extensions";
+import { type ExtensionCommandCallerV0 } from "@fungi.computer/session-wire/extensions";
+import {
   AttentionRecipientSchema,
   type AttentionRecipient,
   AttentionEscalationSchema,
   type AttentionEscalation,
-  type SettledRunV0,
-} from "@fungi.computer/shiitake/extensions";
+} from "@fungi.computer/session-wire/session-attention";
+
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

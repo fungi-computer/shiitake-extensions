@@ -11,10 +11,8 @@ import type {
 import { nanoid } from "@fungi.computer/cairn";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import {
-  parseExtensionJson,
-  type Json,
-} from "@fungi.computer/shiitake/extensions";
+import { parseExtensionJson } from "@fungi.computer/shiitake/extensions";
+import { type Json } from "@fungi.computer/session-wire/extensions";
 
 /**
  * The encoded reply of an extension's human command: one `whistle.catalog/v1`

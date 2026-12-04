@@ -4,7 +4,7 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
 import { fromTypedSandbox } from "@fungi.computer/mycelium/typed-sandbox";
-import { bindSessionExtension } from "@fungi.computer/shiitake/client";
+import { bindSessionExtension } from "@fungi.computer/session-wire";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vitest";

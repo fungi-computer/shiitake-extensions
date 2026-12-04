@@ -2,7 +2,7 @@ import {
   AgentCreateRefused,
   type AgentControlDirectory,
 } from "@fungi.computer/shiitake/agent-control";
-import { bindSessionExtension } from "@fungi.computer/shiitake/client";
+import { bindSessionExtension } from "@fungi.computer/session-wire";
 import { afterEach, expect, it, vi } from "vitest";
 import { goalContract } from "../src/goal/contract.js";
 import { goalExtension } from "../src/goal/host.js";

@@ -62,7 +62,7 @@ delivery.
 
 | Parameter | Type                                                                                                     |
 | --------- | -------------------------------------------------------------------------------------------------------- |
-| `session` | `Pick`\<`ShiitakeSession`, `"extension"`\>                                                               |
+| `session` | `Pick`\<`Session`, `"extension"`\>                                                                       |
 | `input`   | `Readonly`\<\{ `text`: `string`; `goal`: `string` \| `false` \| `undefined`; `commandId`: `string`; \}\> |
 
 #### Returns

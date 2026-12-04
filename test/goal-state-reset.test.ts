@@ -1,4 +1,4 @@
-import { bindSessionExtension } from "@fungi.computer/shiitake/client";
+import { bindSessionExtension } from "@fungi.computer/session-wire";
 import {
   defineCollection,
   defineExtension,

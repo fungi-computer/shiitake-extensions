@@ -1,5 +1,5 @@
-import type { ShiitakeAgent } from "@fungi.computer/shiitake";
-import { bindAgentExtension } from "@fungi.computer/shiitake/client";
+import type { SessionAgent } from "@fungi.computer/session-wire";
+import { bindAgentExtension } from "@fungi.computer/session-wire";
 import type * as z from "zod";
 
 import { almanacContract } from "../almanac/contract.js";
@@ -19,7 +19,7 @@ import {
  */
 export async function readAgentSchedulePage(
   agentId: string,
-  owner: Pick<ShiitakeAgent, "extensions">,
+  owner: Pick<SessionAgent, "extensions">,
   input: z.input<typeof agentScheduleListInputSchema> = {},
 ): Promise<AgentSchedulePage> {
   const { after, limit } = agentScheduleListInputSchema.parse(input);
@@ -69,7 +69,7 @@ export async function readAgentSchedulePage(
  * must already be admitted for target.agentId; this helper grants no authority.
  */
 export async function controlAgentScheduleWithContent(
-  owner: Pick<ShiitakeAgent, "extensions">,
+  owner: Pick<SessionAgent, "extensions">,
   input: AgentScheduleTarget,
   action: "pause" | "resume" | "delete",
 ): Promise<AgentScheduleRow> {
@@ -98,7 +98,7 @@ export async function controlAgentScheduleWithContent(
 
 /** Control an already-admitted owner; manage-only callers receive no read content. */
 export async function controlAgentSchedule(
-  owner: Pick<ShiitakeAgent, "extensions">,
+  owner: Pick<SessionAgent, "extensions">,
   target: AgentScheduleTarget,
   action: "pause" | "resume" | "delete",
 ): Promise<AgentScheduleControlReceipt> {

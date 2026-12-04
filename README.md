@@ -28,14 +28,14 @@ helper requests neither model work nor a goal mutation.
 ```ts
 import {
   bindSessionExtension,
-  type ShiitakeAgent,
-} from "@fungi.computer/shiitake/client";
+  type SessionAgent,
+} from "@fungi.computer/session-wire";
 import { goalContract } from "@fungi.computer/shiitake-extensions/goal";
 import { botanicalAgentExtensions } from "@fungi.computer/shiitake-extensions/roster";
 
 export const extensions = botanicalAgentExtensions;
 
-export async function readGoal(agent: ShiitakeAgent) {
+export async function readGoal(agent: SessionAgent) {
   const session = agent.session("example-session");
   const goal = bindSessionExtension(session, goalContract);
   return goal.view(await session.read());

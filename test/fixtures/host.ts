@@ -4,8 +4,8 @@ import { sqliteRowSchema } from "@fungi.computer/shiitake";
 import { DatabaseSync } from "node:sqlite";
 
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
+import type { AgentExtensionControls } from "@fungi.computer/session-wire";
 import type {
-  AgentExtensionControls,
   RuntimePendingWork,
   SqliteCursor,
   SqliteOwner,
@@ -14,15 +14,16 @@ import type {
 import {
   make,
   openHost,
-  type ShiitakeEffectAgent,
   type ShiitakeEffectHost,
   type ShiitakeEffectOptions,
 } from "@fungi.computer/shiitake/effect";
-import type {
-  ExtensionCommandCallerV0,
-  ExtensionRosterV0,
-  Json,
-} from "@fungi.computer/shiitake/extensions";
+import { type SessionAgentEffect } from "@fungi.computer/session-wire/effect";
+import type { ExtensionRosterV0 } from "@fungi.computer/shiitake/extensions";
+import {
+  type ExtensionCommandCallerV0,
+  type Json,
+} from "@fungi.computer/session-wire/extensions";
+
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -177,7 +178,7 @@ export async function openAgent(
     mailRoom === undefined
       ? undefined
       : await execute(openHost(options, mailRoom));
-  const agent: ShiitakeEffectAgent =
+  const agent: SessionAgentEffect =
     mailHost?.agent ?? (await execute(make(options)));
   const host = () => {
     if (bound === undefined) throw new Error("Runtime is not bound");

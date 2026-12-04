@@ -6,13 +6,11 @@ import {
 import { getSystemMessageText } from "@earendil-works/pi-ai";
 import type { SandboxRequest } from "@fungi.computer/mycelium";
 import { fromTypedSandbox } from "@fungi.computer/mycelium/typed-sandbox";
-import { bindSessionExtension } from "@fungi.computer/shiitake/client";
-import { ShiitakeError } from "@fungi.computer/shiitake";
+import { bindSessionExtension } from "@fungi.computer/session-wire";
+import { ShiitakeError } from "@fungi.computer/session-wire";
 import type { ShiitakeEffectOptions } from "@fungi.computer/shiitake/effect";
-import {
-  defineExtension,
-  ExtensionId,
-} from "@fungi.computer/shiitake/extensions";
+import { defineExtension } from "@fungi.computer/shiitake/extensions";
+import { ExtensionId } from "@fungi.computer/session-wire/extension-contract";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { mkdtempSync, rmSync } from "node:fs";

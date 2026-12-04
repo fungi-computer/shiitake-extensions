@@ -1,4 +1,4 @@
-import { bindAgentExtension } from "@fungi.computer/shiitake/client";
+import { bindAgentExtension } from "@fungi.computer/session-wire";
 import * as Effect from "effect/Effect";
 import { afterEach, expect, it, vi } from "vitest";
 

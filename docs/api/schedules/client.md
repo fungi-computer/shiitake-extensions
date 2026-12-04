@@ -76,7 +76,7 @@ The caller owns Agent, home and resource authorization and the owner's lifetime.
 | Parameter             | Type                                                                                                                 | Description                                                                   |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | `agentId`             | `string`                                                                                                             | -                                                                             |
-| `owner`               | `Pick`\<`ShiitakeAgent`, `"extensions"`\>                                                                            | -                                                                             |
+| `owner`               | `Pick`\<`SessionAgent`, `"extensions"`\>                                                                             | -                                                                             |
 | `input`               | \{ `after?`: \{ `agentId`: `string`; `kind`: `"loop"` \| `"almanac"`; `after?`: `string`; \}; `limit?`: `number`; \} | -                                                                             |
 | `input.after?`        | \{ `agentId`: `string`; `kind`: `"loop"` \| `"almanac"`; `after?`: `string`; \}                                      | Native continuation from the previous page of this Agent's schedules.         |
 | `input.after.agentId` | `string`                                                                                                             | Agent whose retained schedules this continuation traverses.                   |
@@ -163,7 +163,7 @@ must already be admitted for target.agentId; this helper grants no authority.
 
 | Parameter | Type                                                                                                                                                                  |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `owner`   | `Pick`\<`ShiitakeAgent`, `"extensions"`\>                                                                                                                             |
+| `owner`   | `Pick`\<`SessionAgent`, `"extensions"`\>                                                                                                                              |
 | `input`   | \| \{ `kind`: `"almanac"`; `agentId`: `string`; `scheduleId`: `string`; \} \| \{ `kind`: `"loop"`; `agentId`: `string`; `sessionId`: `string`; `loopId`: `string`; \} |
 | `action`  | `"pause"` \| `"resume"` \| `"delete"`                                                                                                                                 |
 
@@ -215,7 +215,7 @@ Control an already-admitted owner; manage-only callers receive no read content.
 
 | Parameter | Type                                                                                                                                                                  |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `owner`   | `Pick`\<`ShiitakeAgent`, `"extensions"`\>                                                                                                                             |
+| `owner`   | `Pick`\<`SessionAgent`, `"extensions"`\>                                                                                                                              |
 | `target`  | \| \{ `kind`: `"almanac"`; `agentId`: `string`; `scheduleId`: `string`; \} \| \{ `kind`: `"loop"`; `agentId`: `string`; `sessionId`: `string`; `loopId`: `string`; \} |
 | `action`  | `"pause"` \| `"resume"` \| `"delete"`                                                                                                                                 |
 

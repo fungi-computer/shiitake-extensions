@@ -7,8 +7,8 @@ import type { CapabilitySource } from "@fungi.computer/mycelium";
 import type { SqliteRow } from "@fungi.computer/shiitake";
 import {
   bindSessionExtension,
-  type ShiitakeSession,
-} from "@fungi.computer/shiitake/client";
+  type Session,
+} from "@fungi.computer/session-wire";
 import type { WatchdogSqliteOwner } from "@fungi.computer/watchdog";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -63,7 +63,7 @@ export type SendingDirectory = Omit<AgentControlDirectory, "open"> &
         /** Recipient Agent with a Session extension door. */
         agent: Readonly<{
           /** Address a recipient Session without loading its conversation. */
-          session: (sessionId: string) => Pick<ShiitakeSession, "extension">;
+          session: (sessionId: string) => Pick<Session, "extension">;
         }>;
         /** Release the acquired recipient without stopping its work. */
         release: () => Promise<void>;
@@ -85,7 +85,7 @@ function laneObjective(text: string, goal: string | undefined): string {
 
 /** Adopt the first accepted turn once, even when the sender was offline at delivery. */
 export async function adoptDelegatedGoal(
-  session: Pick<ShiitakeSession, "extension">,
+  session: Pick<Session, "extension">,
   input: Readonly<{
     text: string;
     goal: string | false | undefined;

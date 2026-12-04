@@ -16,8 +16,8 @@ import {
   type RosteredExtensionV0,
   type FiredTimerV0,
   type SettledRunV0,
-  type ExtensionCommandCallerV0,
 } from "@fungi.computer/shiitake/extensions";
+import { type ExtensionCommandCallerV0 } from "@fungi.computer/session-wire/extensions";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

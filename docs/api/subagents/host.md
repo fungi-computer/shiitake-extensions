@@ -28,10 +28,10 @@ A footer row for an ordinary Agent created by the current Agent.
 
 ```ts
 type SubagentAgent = Readonly<{
-  listSessions: ShiitakeAgent["listSessions"];
+  listSessions: SessionAgent["listSessions"];
   session: (
     sessionId,
-  ) => Pick<ShiitakeSession, "read" | "readSettlement" | "extension">;
+  ) => Pick<Session, "read" | "readSettlement" | "extension">;
 }>;
 ```
 

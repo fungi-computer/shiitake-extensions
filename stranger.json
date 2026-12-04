@@ -122,12 +122,13 @@
   "localDependencies": [
     "../almanac",
     "../cairn",
+    "../gills",
     "../knapsack",
     "../mycelium",
+    "../session-wire",
     "../shiitake",
     "../watchdog",
-    "../whistle",
-    "../gills"
+    "../whistle"
   ],
   "runtimeFixture": "test/stranger/runtime.mjs",
   "typechecks": [

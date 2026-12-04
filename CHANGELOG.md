@@ -1,5 +1,23 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.17.0
+
+### Minor Changes
+
+- Changes since 0.16.1:
+
+  - fix(session-wire): remove shiitake wire re-exports
+  - feat(session-wire): extract the neutral session transport
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/session-wire@0.0.1
+  - @fungi.computer/shiitake@0.25.0
+  - @fungi.computer/knapsack@0.4.46
+  - @fungi.computer/mycelium@0.5.15
+
 ## 0.16.1
 
 ### Patch Changes

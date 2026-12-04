@@ -1,8 +1,8 @@
 import {
   AttentionRecipientSchema,
   AttentionEscalationSchema,
-  ExtensionId,
-} from "@fungi.computer/shiitake/extensions";
+} from "@fungi.computer/session-wire/session-attention";
+import { ExtensionId } from "@fungi.computer/session-wire/extension-contract";
 import * as Schema from "effect/Schema";
 import { CatalogStep } from "../internal/catalog.js";
 

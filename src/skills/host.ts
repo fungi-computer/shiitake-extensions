@@ -1,12 +1,15 @@
 import { Mycelium } from "@fungi.computer/mycelium";
 import {
   defineExtension,
-  ExtensionId,
-  type CommandsV0,
   type ExtensionGrantV0,
   type PromptSectionV0,
   type RosteredExtensionV0,
 } from "@fungi.computer/shiitake/extensions";
+import {
+  ExtensionId,
+  type CommandsV0,
+} from "@fungi.computer/session-wire/extension-contract";
+
 import type { WhistleCatalogStepV1 } from "@fungi.computer/whistle/catalog";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";

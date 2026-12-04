@@ -5,7 +5,7 @@ import {
 } from "@earendil-works/pi-ai/providers/faux";
 import type { SandboxRequest, SandboxValue } from "@fungi.computer/mycelium";
 import { fromTypedSandbox } from "@fungi.computer/mycelium/typed-sandbox";
-import { bindAgentExtension } from "@fungi.computer/shiitake/client";
+import { bindAgentExtension } from "@fungi.computer/session-wire";
 import * as Effect from "effect/Effect";
 import { z } from "zod";
 import { afterEach, expect, it, vi } from "vitest";

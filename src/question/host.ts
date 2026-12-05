@@ -66,7 +66,7 @@ const config = {
   guide:
     "Question tools: ask, withdraw. An option may carry approves: {binding, method, input} for one member-scope App write. The Hub replaces its visible words; only a member selection authorizes the exact next call, once. Declined or expired means move on without retrying. Use question.ask for decisions that need a person's answer. Put the recommended option first; do not add Other, since free text is always available. Use credential tools for secrets. While a question is parked, finish independent work and end the turn.",
   askDescription:
-    'Ask a person one or more questions; options follow the question module rules. Limits: 1 to 4 questions with distinct ids; each has an id (lowercase letters and digits, starting with a letter, words joined by - _ or ., at most 32 characters), a header (a short label, at most 12 characters), a question (at most 1000), and 2 to 4 options with distinct labels, each a label (at most 60) and a description (at most 300). No text may be blank. The call waits up to 90 seconds for the answer, then parks: end your turn and the answer arrives later as a follow-up (mode "continue" parks at once). Asking the same question again joins the open one. When another Agent sent you this work, your question goes to that Agent first and always parks: end your turn, and its answer arrives as a follow-up.',
+    'Ask a person one or more questions; options follow the question module rules. Limits: 1 to 4 questions with distinct ids; each has an id (lowercase letters and digits, starting with a letter, words joined by - _ or ., at most 32 characters), a header (a short label, at most 12 characters), a question (at most 1000), and 2 to 4 options with distinct labels, each a label (at most 60) and a description (at most 300). No text may be blank. The call waits up to 90 seconds for the answer, or parks when the person types another message: end your turn and the answer arrives later as a follow-up (mode "continue" parks at once). Asking the same question again joins the open one. When another Agent sent you this work, your question goes to that Agent first and always parks: end your turn, and its answer arrives as a follow-up.',
 };
 const Response = Schema.Union([
   Schema.Struct({ status: Schema.Literal("answered"), answers: Answers }),
@@ -1160,11 +1160,11 @@ async function waitForResponse(
             yield* closeAsk(ctx, row, expired, null, invocation.toolCallId);
             return expired;
           }
-          const pendingSteer = yield* ctx.hasPendingSteer({
+          const pendingInput = yield* ctx.hasPendingInput({
             sessionId: row.sessionId,
             workId: row.workId,
           });
-          if (now >= until || pendingSteer) {
+          if (now >= until || pendingInput) {
             yield* parkAsk(ctx, row);
             return { status: "parked" as const, askId };
           }

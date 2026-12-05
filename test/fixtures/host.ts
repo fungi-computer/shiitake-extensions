@@ -16,8 +16,8 @@ import {
   openHost,
   type ShiitakeEffectHost,
   type ShiitakeEffectOptions,
+  type ShiitakeEffectOwner,
 } from "@fungi.computer/shiitake/effect";
-import { type SessionAgentEffect } from "@fungi.computer/session-wire/effect";
 import type { ExtensionRosterV0 } from "@fungi.computer/shiitake/extensions";
 import {
   type ExtensionCommandCallerV0,
@@ -178,7 +178,7 @@ export async function openAgent(
     mailRoom === undefined
       ? undefined
       : await execute(openHost(options, mailRoom));
-  const agent: SessionAgentEffect =
+  const agent: ShiitakeEffectOwner =
     mailHost?.agent ?? (await execute(make(options)));
   const host = () => {
     if (bound === undefined) throw new Error("Runtime is not bound");

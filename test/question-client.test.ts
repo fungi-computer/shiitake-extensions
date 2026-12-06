@@ -104,3 +104,18 @@ it("a multiple question is one decision prompt", async () => {
     fixture.store.close();
   }
 });
+
+it("reads the call that asked a still-open question as waiting for the person, never as a script", () => {
+  const read = (toolCallId: string) =>
+    questionClient.describeToolCall?.(toolCallId, {
+      status: "running",
+      revision: "sha256:ask-test",
+      value: encode({ asks: [{ ...ask("ask-one"), toolCallId: "call-1" }] }),
+      catalog: { protocol: "whistle.catalog/v1", commands: [] },
+    });
+  expect(read("call-1")).toEqual({
+    text: "Waiting for your answer",
+    own: false,
+  });
+  expect(read("call-2")).toBeUndefined();
+});

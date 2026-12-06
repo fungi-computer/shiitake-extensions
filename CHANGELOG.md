@@ -1,5 +1,19 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.17.9
+
+### Patch Changes
+
+- Changes since 0.17.8:
+
+  - fix(chat): answer Other in the composer, queue in order, reopen the feed,
+    and show quiet states
+
+- @fungi.computer/session-wire@0.0.7
+  - @fungi.computer/shiitake@0.25.9
+  - @fungi.computer/knapsack@0.4.48
+  - @fungi.computer/mycelium@0.5.17
+
 ## 0.17.8
 
 ### Patch Changes

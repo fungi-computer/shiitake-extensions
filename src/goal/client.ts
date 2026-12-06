@@ -25,8 +25,8 @@ function currentRow(goal: Goal): ClientContributionV1["panel"][number] {
   const status = active
     ? `Pursuing goal since ${clockTime(goal.startedAt)}`
     : goal.pauseCause?.kind === "delegator"
-      ? `Goal paused by ${summary(goal.pauseCause.detail ?? "delegator")} (/goal resume)`
-      : "Goal paused (/goal resume)";
+      ? `Goal paused by ${summary(goal.pauseCause.detail ?? "delegator")}`
+      : "Goal paused";
   const reason =
     !active &&
     goal.pauseCause?.kind !== "delegator" &&

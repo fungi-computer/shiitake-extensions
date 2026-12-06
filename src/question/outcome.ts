@@ -55,8 +55,9 @@ export function questionOutcomeLine(
 
 /**
  * The person's answer to the question a tool call asked, in their own words,
- * from the question extension's projection. Undefined until that ask closed,
- * or for a call that asked nothing.
+ * from the question extension's projection. While that ask is still open the
+ * call reads as waiting on the person, not as a script (its code is never
+ * shown); undefined for a call that asked nothing.
  */
 export function questionToolCallLine(
   projection: typeof AskProjection.Type | null,
@@ -65,5 +66,8 @@ export function questionToolCallLine(
   const outcome = projection?.closed?.find(
     (entry) => entry.toolCallId === toolCallId,
   );
-  return outcome === undefined ? undefined : describeOutcome(outcome);
+  if (outcome !== undefined) return describeOutcome(outcome);
+  return projection?.asks.some((ask) => ask.toolCallId === toolCallId) === true
+    ? { text: "Waiting for your answer", own: false }
+    : undefined;
 }

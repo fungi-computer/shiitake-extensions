@@ -101,7 +101,7 @@ it("R2 footer: an agent-started goal shows the same status line as a person-star
   expect(agent.panel).toEqual(person.panel);
 });
 
-it("R2 footer: a paused goal says 'Goal paused (/goal resume)' and why, on the line itself, with a Resume control", () => {
+it("R2 footer: a paused goal says 'Goal paused' and why, on the line itself, with a Resume control", () => {
   const result = contribution({
     ...live,
     state: "paused",
@@ -110,7 +110,7 @@ it("R2 footer: a paused goal says 'Goal paused (/goal resume)' and why, on the l
   expect(result.panel).toEqual([
     {
       id: "goal",
-      title: "Goal paused (/goal resume) · Tidy the menus · Stopped",
+      title: "Goal paused · Tidy the menus · Stopped",
       tone: "muted",
       actions: [
         { id: "goal", label: "Resume goal", input: { action: "resume" } },

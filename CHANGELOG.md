@@ -1,5 +1,14 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.17.15
+
+### Patch Changes
+
+- @fungi.computer/mycelium@0.6.1
+  - @fungi.computer/session-wire@0.0.12
+  - @fungi.computer/shiitake@0.25.15
+  - @fungi.computer/knapsack@0.4.51
+
 ## 0.17.14
 
 ### Patch Changes

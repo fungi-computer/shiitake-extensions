@@ -1,5 +1,21 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.17.44
+
+### Patch Changes
+
+- Changes since 0.17.43:
+
+  - fix(agents): keep new requests independent of parked setup
+
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/shiitake@0.25.44
+  - @fungi.computer/watchdog@0.2.3
+  - @fungi.computer/mycelium@0.6.13
+  - @fungi.computer/session-wire@0.0.40
+  - @fungi.computer/knapsack@0.4.64
+
 ## 0.17.43
 
 ### Patch Changes

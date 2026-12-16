@@ -1,3 +1,4 @@
+import { parkedSetupRequestLaw } from "./fixtures/parked-setup.js";
 import { fauxModel } from "@fungi.computer/mule/testing";
 import {
   fauxAssistantMessage,
@@ -2792,6 +2793,43 @@ it("resumes setup after a plain-text name question and waits on the actual name 
     store.close();
   }
 });
+
+it.each([false, true])(
+  "does a person's new task while setup is parked, then resumes the same setup (explicit wait: %s)",
+  (explicitWait) =>
+    parkedSetupRequestLaw(explicitWait, async ({ model, tools }) => {
+      const store = sqliteOwner();
+      const host = await openAgent(
+        store.owner,
+        grantAll([goalExtension, questionExtension]),
+        {
+          tools: {
+            modules: tools.modules ?? [],
+            sources: tools.sources ?? [],
+            sandbox: fromTypedSandbox(tools.sandbox),
+          },
+          model: {
+            acquire: () => Effect.succeed({ ...model, release: Effect.void }),
+          },
+        },
+      );
+      return {
+        session: host.session("setup"),
+        send: async (text, requestId) => {
+          await Effect.runPromise(
+            host.agent
+              .session("setup")
+              .send(text, { requestId, delivery: "followUp" }),
+          );
+        },
+        drain: host.drain,
+        close: async () => {
+          await host.close();
+          store.close();
+        },
+      };
+    }),
+);
 
 it("a goal cannot complete while a question or approval waits for a person, and can once it is gone", async () => {
   const outcomes: string[] = [];

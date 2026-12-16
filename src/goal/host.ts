@@ -56,10 +56,14 @@ import {
 const rules =
   "You may start a goal yourself when none is current. Before marking complete audit every requirement against evidence. Block only after the same external impasse for three consecutive goal turns; a blocked goal stays paused until it is resumed. You may complete, block, clear or resume a goal that paused on its own. A goal a person or your delegator paused you may only complete. Only a person, the Agent that delegated this Session or the Agent that made you pauses or clears a live goal, from any of its Sessions; that Agent may resume its own pause with agents.goal. Person controls stay with the person. Use plan.update_plan for multi-step work. Before completing, mark finished plan steps completed, withdraw questions you no longer need with question.withdraw, and wait for any approval you asked for.";
 
+const personRequest =
+  "Do the person's new request now, even while a setup question or approval is parked. That card blocks setup, not independent work. Keep the setup goal and unanswered card parked and resumable; do not complete, clear or replace them for the new task. Do not use goal.wait to defer that request. Resume setup when its answer arrives.";
+
 /** Hashed prose and policy: every constant goal reads comes from here. */
 const config = {
+  personRequest,
   continuation:
-    "Continue working toward the current goal described in the goal section. Find goal.get_goal and goal.update_goal with forage.search({query:'goal'}) and forage.describe. Audit every requirement against evidence before goal.update_goal({status:'complete', reason}). If the same external blocker persists for three goal turns, report blocked with a reason. Check for progress rather than repeating yourself. If there is nothing to do until something outside this turn happens (a child's reply, a person, the train, main), call goal.wait({reason, fallbackMinutes}) and end the turn instead of polling.",
+    "This continuation concerns only the current goal; it never replaces a new request from the person. Continue working toward the current goal described in the goal section. Find goal.get_goal and goal.update_goal with forage.search({query:'goal'}) and forage.describe. Audit every requirement against evidence before goal.update_goal({status:'complete', reason}). If the same external blocker persists for three goal turns, report blocked with a reason. Check for progress rather than repeating yourself. If there is nothing to do until something outside this turn happens (a child's reply, a person, the train, main), call goal.wait({reason, fallbackMinutes}) and end the turn instead of polling.",
   moduleDescription:
     "Session goal tools: create_goal({objective}), get_goal({}), update_goal({status:'complete'|'blocked'|'clear'|'resume', reason}), wait({reason, fallbackMinutes}). " +
     rules,
@@ -71,7 +75,7 @@ const config = {
     "Request complete only after actual achievement, or blocked only after the same external impasse for three consecutive goal turns; both also work on a paused goal, and settlement commits the request. Complete ends the goal; blocked pauses it for a person. clear abandons a paused goal with your reason. resume reactivates a paused goal now. A goal a person paused or stopped accepts only complete.",
   waitCheckMs: 60_000,
   waitDescription:
-    "Say the goal is waiting on something outside this turn, then end the turn. The goal stays active and admits no goal turn and no stall count until another run in this Session settles (a child's reply, a person's message, a loop tick) or fallbackMinutes (default 20, 1 to 60) pass. Use it instead of polling.",
+    "Say the goal is waiting on something outside this turn, then end the turn. The goal stays active and admits no goal turn and no stall count until another run in this Session settles (a child's reply, a person's message, a loop tick) or fallbackMinutes (default 20, 1 to 60) pass. Use it instead of polling. Never use goal.wait to defer a new request from the person while setup is parked.",
   waitDefaultMinutes: 20,
   waitMaxMinutes: 60,
   waitingSummary: "Waiting on sub-agent",
@@ -373,11 +377,11 @@ function settle(ctx: Context, run: SettledRunV0, subagents?: SubagentSource) {
     }
     const goalTurn = run.origin?.extensionId === goalContract.id;
     // A live child command or a question or approval a person has yet to
-    // answer is a legitimate wait, whether or not this turn polled.
+    // answer holds only the goal, including after an independent person task.
+    // It never prevents admission or execution of the person's new request.
     const waitingForChild =
-      goalTurn &&
-      (subagents?.hasLiveChildCommand(run.sessionId) === true ||
-        (yield* ctx.attention.awaitsDecision(run.sessionId)));
+      (goalTurn && subagents?.hasLiveChildCommand(run.sessionId) === true) ||
+      (yield* ctx.attention.awaitsDecision(run.sessionId));
     const waiting = goal.waiting ?? null;
     // The run that called goal.wait fixes the fallback instant as it settles.
     const requested =
@@ -449,7 +453,7 @@ function settle(ctx: Context, run: SettledRunV0, subagents?: SubagentSource) {
         since: now,
       });
       yield* ctx.timers.set(waitTimerKey(run.sessionId), until);
-    } else if (goal.state === "active" && woken) {
+    } else if (goal.state === "active" && woken && !waitingForChild) {
       yield* ctx.timers.cancel(waitTimerKey(run.sessionId));
       yield* commitGoal(
         ctx,
@@ -469,10 +473,9 @@ function settle(ctx: Context, run: SettledRunV0, subagents?: SubagentSource) {
         paused(tracked, "stalled", ctx.config.stallReason),
       );
     else if (goal.state === "active" && waitingForChild) {
-      // A tool-free goal turn while a child command is live is waiting, not
-      // stalling: show it, and recheck on a timer so the goal resumes when the
-      // child settles even if no reply mail wakes this Session.
-      yield* commitGoal(ctx, tracked);
+      // Keep the goal parked after any turn, including independent person work.
+      // Recheck its external dependency without scheduling another model turn.
+      yield* commitGoal(ctx, { ...tracked, waiting: null });
       const now = yield* Clock.currentTimeMillis;
       yield* ctx.attention.set(run.sessionId, {
         id: "waiting-goal",
@@ -1217,6 +1220,17 @@ export function goalExtensionFor(
                 name: "goal",
                 text: boundedPrompt(text, ctx.config.promptLimit),
               },
+              ...(goal !== null && origin === null
+                ? [
+                    {
+                      name: "goal-person-request",
+                      text: boundedPrompt(
+                        ctx.config.personRequest,
+                        ctx.config.promptLimit,
+                      ),
+                    },
+                  ]
+                : []),
               ...(goal?.state === "active" &&
               origin?.extensionId === goalContract.id &&
               origin.correlation !== null

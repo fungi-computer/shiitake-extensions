@@ -438,12 +438,15 @@ function heldModel(
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  let started = false;
+  let start: () => void = () => undefined;
+  const started = new Promise<void>((resolve) => {
+    start = resolve;
+  });
   const faux = fauxModel([]);
   faux.setResponses([
     ...before,
     async () => {
-      started = true;
+      start();
       await held;
       return fauxAssistantMessage("late reply");
     },
@@ -459,7 +462,13 @@ function heldModel(
           release: Effect.void,
         }),
     } satisfies ShiitakeEffectOptions["model"],
-    started: () => started,
+    waitForStart: (running: Promise<void>) =>
+      Promise.race([
+        started,
+        running.then(() => {
+          throw new Error("Runtime finished before the held model was called");
+        }),
+      ]),
     release: () => {
       release();
     },
@@ -1787,7 +1796,7 @@ it("R1 Esc pauses the goal: aborted goal work never stays active, and an unrelat
       requestId: "esc-goal",
     });
     running = host.reconcile();
-    await expect.poll(held.started).toBe(true);
+    await held.waitForStart(running);
     await Effect.runPromise(host.agent.session("garden").abort);
     held.release();
     await running;
@@ -1843,7 +1852,7 @@ async function storeLostMidGoalTurn(directory: string) {
       requestId: "closed-goal",
     });
     running = first.reconcile();
-    await expect.poll(held.started).toBe(true);
+    await held.waitForStart(running);
     store.copyTo(path);
   } finally {
     await Effect.runPromise(first.agent.session("garden").abort);
@@ -1863,7 +1872,7 @@ it("R1 restart: when the interrupted goal turn auto-resumes, the goal stays live
   let running: Promise<void> | undefined;
   try {
     running = reopened.drain();
-    await expect.poll(next.started).toBe(true);
+    await next.waitForStart(running);
     expect(await reopened.view()).toMatchObject({
       status: "running",
       value: { goal: { state: "active", pauseCause: null } },
@@ -2088,7 +2097,7 @@ it("R1 Esc on a person's turn while the goal waits for it pauses the goal, never
       }),
     );
     running = host.drain();
-    await expect.poll(held.started).toBe(true);
+    await held.waitForStart(running);
     await Effect.runPromise(host.agent.session("garden").abort);
     held.release();
     await running;
@@ -2187,7 +2196,7 @@ it("R1 restart keeps a pending 'complete': the resumed turn finishes and the goa
     });
     running = first.reconcile();
     // The model already asked to complete; its final reply is in flight.
-    await expect.poll(held.started).toBe(true);
+    await held.waitForStart(running);
     store.copyTo(path);
   } finally {
     await Effect.runPromise(first.agent.session("garden").abort);

@@ -54,7 +54,6 @@ function questionHeading(question: Question) {
   return {
     message: "The Agent has a question",
     body: question.question.slice(0, 4_000),
-    bodyLabel: "Question",
     details: [{ label: "Question", value: question.question.slice(0, 4_000) }],
   };
 }

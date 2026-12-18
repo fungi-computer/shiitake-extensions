@@ -224,7 +224,6 @@ it("a long Agent question gets a plain title and sits in the body", async () => 
     expect(prompts[0]).toMatchObject({
       type: "decision",
       message: "The Agent has a question",
-      bodyLabel: "Question",
       body: long,
       details: [{ label: "Question", value: long }],
     });

@@ -1,6 +1,6 @@
 {
   "name": "@fungi.computer/shiitake-extensions",
-  "version": "0.17.52",
+  "version": "0.17.53",
   "author": "Levi <levi@technomancy.dev>",
   "private": false,
   "description": "Botanical's product Shiitake extensions: goal, loop and Almanac on the generic extension surface",
@@ -129,29 +129,28 @@
     "clean": "node --input-type=module --eval \"import { rm } from 'node:fs/promises'; await rm('dist', { recursive: true, force: true });\"",
     "build": "pnpm run clean && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "smoke": "node test/stranger/runtime.mjs",
-    "prepack": "node scripts/prepare-package.mjs"
+    "smoke": "node test/stranger/runtime.mjs"
   },
   "dependencies": {
-    "@fungi.computer/almanac": "0.2.1",
+    "@fungi.computer/almanac": "0.2.2",
     "@fungi.computer/cairn": "0.1.1",
-    "@fungi.computer/knapsack": "0.4.68",
-    "@fungi.computer/mycelium": "0.6.17",
-    "@fungi.computer/shiitake": "0.25.52",
-    "@fungi.computer/watchdog": "0.2.4",
+    "@fungi.computer/knapsack": "0.4.69",
+    "@fungi.computer/mycelium": "0.6.18",
+    "@fungi.computer/shiitake": "0.25.53",
+    "@fungi.computer/watchdog": "0.2.5",
     "@fungi.computer/whistle": "0.4.1",
     "effect": "4.0.2",
     "yaml": "2.9.0",
     "zod": "4.4.3",
-    "@fungi.computer/gills": "0.4.0",
-    "@fungi.computer/session-wire": "0.0.48"
+    "@fungi.computer/gills": "0.4.1",
+    "@fungi.computer/session-wire": "0.0.49"
   },
   "devDependencies": {
     "@earendil-works/pi-ai": "1.5.2",
     "@types/node": "24.13.3",
     "typescript": "5.9.3",
     "vitest": "4.1.11",
-    "@fungi.computer/mule": "0.4.7"
+    "@fungi.computer/mule": "0.4.8"
   },
   "botanical": {
     "role": "package",

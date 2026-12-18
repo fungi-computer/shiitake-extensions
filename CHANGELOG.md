@@ -1,5 +1,27 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.17.53
+
+### Patch Changes
+
+- Changes since 0.17.52:
+
+  - fix(parakeet): keep the whole answer and drop the repeated question label
+  - fix(oyster): share package staging and preserve setup failures
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/almanac@0.2.2
+  - @fungi.computer/gills@0.4.1
+  - @fungi.computer/knapsack@0.4.69
+  - @fungi.computer/session-wire@0.0.49
+  - @fungi.computer/shiitake@0.25.53
+  - @fungi.computer/watchdog@0.2.5
+  - @fungi.computer/mycelium@0.6.18
+
 ## 0.17.52
 
 ### Patch Changes

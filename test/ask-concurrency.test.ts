@@ -2,7 +2,7 @@ import type { SandboxValue } from "@fungi.computer/mycelium";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { expect, it } from "vitest";
-import { questionHost, questions } from "./fixtures/ask.js";
+import { mintedId, questionHost, questions } from "./fixtures/ask.js";
 
 it.each([
   { mode: "one execute", same: false, secondMode: "wait" },
@@ -63,13 +63,17 @@ it.each([
       const askId = (await host.session("questions").read()).attention[0]?.id;
       if (askId === undefined) throw new Error("Expected first live Ask");
       Effect.runSync(Deferred.succeed(ready, undefined));
-      await expect
-        .poll(() => results.get("second"), { timeout: 3_000 })
-        .toEqual(
-          same
-            ? { status: "parked", askId }
-            : { status: "refused", reason: "live_limit", askIds: [askId] },
-        );
+      // A wait re-ask of the open question adopts it and waits beside the first;
+      // a continue re-ask parks, and a different question is refused.
+      const joinsAsWaiter = same && secondMode === "wait";
+      if (!joinsAsWaiter)
+        await expect
+          .poll(() => results.get("second"), { timeout: 3_000 })
+          .toEqual(
+            same
+              ? { status: "parked", askId, note: mintedId }
+              : { status: "refused", reason: "live_limit", askIds: [askId] },
+          );
       expect(
         await host
           .session("questions")
@@ -94,6 +98,8 @@ it.each([
         status: "answered",
         answers: { storage: { selected: ["SQLite"] } },
       });
+      if (joinsAsWaiter)
+        expect(results.get("second")).toEqual(results.get("first"));
       expect((await host.session("questions").read()).pending.prompts).toEqual(
         [],
       );

@@ -1,5 +1,14 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.17.66
+
+### Patch Changes
+
+- Changes since 0.17.65:
+
+  - fix(question): a wait re-ask adopts the parked ask instead of ending
+    silently
+
 ## 0.17.65
 
 ### Patch Changes

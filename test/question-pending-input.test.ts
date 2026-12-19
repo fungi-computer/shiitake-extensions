@@ -34,7 +34,7 @@ it("parks a live question within one poll when the person queues a follow-up", a
     );
     await expect
       .poll(() => fixture.result(), { timeout: 1_200, interval: 10 })
-      .toEqual({ status: "parked", askId: mintedId });
+      .toEqual({ status: "parked", askId: mintedId, note: mintedId });
     await running;
     // Observing the admission must not consume the person's message.
     const snapshot = await host.session("questions").read();
@@ -133,7 +133,7 @@ it.each(["app", "delegation", "host"] as const)(
       );
       await expect
         .poll(() => fixture.result(), { timeout: 1_200, interval: 10 })
-        .toEqual({ status: "parked", askId: mintedId });
+        .toEqual({ status: "parked", askId: mintedId, note: mintedId });
       await running;
       expect(
         (await host.session("questions").read()).pending.prompts,

@@ -736,40 +736,32 @@ it("recovers a live question after process loss without asking twice", async () 
     const restored = await questionHost({ questions }, { store });
     host = restored.host;
     running = host.drain();
-    await expect.poll(restored.result).toEqual({ status: "parked", askId });
-    await running;
-    const snapshot = await host.session("questions").read();
-    expect(snapshot.attention).toEqual(attention);
-    expect(snapshot.extensions["botanical-session-question"]).toMatchObject({
-      status: "running",
-      value: { asks: [{ askId, status: "parked" }] },
-    });
+    // The interrupted wait re-asks the same question: it adopts the open ask
+    // and waits again instead of stacking a second card.
     const command = host
       .session("questions")
       .extension("botanical-session-question");
+    await expect
+      .poll(() => command.call("list", {}))
+      .toMatchObject({ asks: [{ askId, status: "live" }] });
+    expect((await host.session("questions").read()).attention).toEqual(
+      attention,
+    );
+    const answers = { storage: { selected: ["SQLite"] } };
     expect(
       await command.call("answer", {
         askId,
         requestId: "answer-restored",
-        answers: { storage: { selected: ["SQLite"] } },
+        answers,
       }),
-    ).toEqual({
-      result: "accepted",
-      via: "follow_up",
-      commandId: mintedId,
-    });
-    const pending = (await host.session("questions").read()).pending.prompts;
-    expect(pending).toHaveLength(1);
+    ).toEqual({ result: "accepted", via: "in_turn" });
+    await running;
+    expect(restored.result()).toEqual({ status: "answered", answers });
     await host.close();
     host = await openAgent(store.owner, botanicalAgentExtensions);
     await host.drain();
     const settled = await host.session("questions").read();
-    expect(
-      settled.messages.filter(
-        ({ value }) =>
-          value.role === "user" && value.content === pending[0]?.text,
-      ),
-    ).toHaveLength(1);
+    expect(settled.pending.prompts).toEqual([]);
     expect(settled.attention).toEqual([]);
   } finally {
     await Effect.runPromise(host.agent.session("questions").abort);
@@ -1536,7 +1528,7 @@ it.each(["wait", "continue"] as const)(
         response:
           mode === "wait"
             ? { status: "withdrawn" }
-            : { status: "parked", askId },
+            : { status: "parked", askId, note: mintedId },
       });
       await running;
       await host.close();
@@ -1608,7 +1600,7 @@ it("parks after a short live window, well before the sandbox gate cuts a call at
     vi.setSystemTime(startedAt + 91_000);
     await expect
       .poll(fixture.result, { timeout: 3_000 })
-      .toEqual({ status: "parked", askId });
+      .toEqual({ status: "parked", askId, note: mintedId });
     await running;
     expect((await host.session("questions").read()).attention).toHaveLength(1);
   } finally {
@@ -1667,7 +1659,7 @@ it("parks a live Ask for a pending steer and lets Mule deliver that steer once",
     );
     await expect
       .poll(fixture.result, { timeout: 3_000 })
-      .toEqual({ status: "parked", askId });
+      .toEqual({ status: "parked", askId, note: mintedId });
     await running;
     const snapshot = await host.session("questions").read();
     expect(snapshot.pending.prompts).toEqual([]);
@@ -1960,7 +1952,11 @@ it("reuses a parked receipt after an answer commits before the original tool res
     running = host.reconcile();
     await expect.poll(first.result).toMatchObject({ status: "parked" });
     const parked = z
-      .object({ status: z.literal("parked"), askId: z.string() })
+      .object({
+        status: z.literal("parked"),
+        askId: z.string(),
+        note: z.string(),
+      })
       .parse(first.result());
     expect(
       await host
@@ -1986,7 +1982,12 @@ it("reuses a parked receipt after an answer commits before the original tool res
     const restored = await questionHost(undefined, { store });
     host = restored.host;
     await host.drain();
-    expect(restored.result()).toEqual(parked);
+    // The answer already went out by follow-up: the replayed call says so.
+    expect(restored.result()).toEqual({
+      status: "parked",
+      askId: parked.askId,
+      note: mintedId,
+    });
     const snapshot = await host.session("questions").read();
     expect(snapshot.attention).toEqual([]);
     expect(snapshot.pending.prompts).toEqual([]);
@@ -2031,6 +2032,7 @@ it("asking the same question again in a later turn joins the open ask and never 
       expect(fixture.result()).toEqual({
         status: "parked",
         askId: first.askId,
+        note: mintedId,
       });
     }
     expect(
@@ -2040,6 +2042,243 @@ it("asking the same question again in a later turn joins the open ask and never 
     await host.close();
     store.close();
   }
+});
+
+describe("a wait re-ask of a parked question", () => {
+  const answers = { storage: { selected: ["SQLite"] } };
+
+  async function reaskHost(
+    program: NonNullable<
+      NonNullable<Parameters<typeof questionHost>[1]>["program"]
+    >,
+    turns: number,
+  ) {
+    const fixture = await questionHost(undefined, { program, turns });
+    const session = fixture.host.agent.session("questions");
+    const commands = fixture.host
+      .session("questions")
+      .extension("botanical-session-question");
+    return { ...fixture, session, commands };
+  }
+
+  async function secondTurn(
+    fixture: Awaited<ReturnType<typeof reaskHost>>,
+    status: "live" | "parked" = "live",
+  ) {
+    await Effect.runPromise(
+      fixture.session.send("Ask me again", {
+        requestId: "ask-me-again",
+        delivery: "followUp",
+      }),
+    );
+    const running = fixture.host.reconcile();
+    await expect
+      .poll(() => fixture.commands.call("list", {}))
+      .toMatchObject({ asks: [{ status }] });
+    return { running };
+  }
+
+  it("in a later turn adopts the parked ask and returns the answer in that turn", async () => {
+    let call = 0;
+    const fixture = await reaskHost(async (bindings) => {
+      const ask = bindings.question?.ask;
+      if (ask === undefined) throw new Error("Missing Ask operation");
+      call += 1;
+      return ask({ questions, mode: call === 1 ? "continue" : "wait" });
+    }, 2);
+    let running: Promise<void> | undefined;
+    try {
+      const first = await fixture.park();
+      running = (await secondTurn(fixture)).running;
+      const items = (await fixture.host.session("questions").read()).attention;
+      expect(items.map(({ id }) => id)).toEqual([first.askId]);
+      expect(
+        await fixture.commands.call("answer", {
+          askId: first.askId,
+          requestId: "answer-adopted",
+          answers,
+        }),
+      ).toEqual({ result: "accepted", via: "in_turn" });
+      await running;
+      expect(fixture.result()).toEqual({ status: "answered", answers });
+      await fixture.host.drain();
+      const snapshot = await fixture.host.session("questions").read();
+      expect(snapshot.attention).toEqual([]);
+      // The answer came back in the turn: no follow-up carried it again.
+      expect(
+        snapshot.messages.filter(({ value }) => value.role === "user"),
+      ).toHaveLength(2);
+      expect(snapshot.extensions["botanical-session-question"]).toMatchObject({
+        status: "running",
+        value: { asks: [] },
+      });
+    } finally {
+      await Effect.runPromise(fixture.session.abort);
+      await running;
+      await fixture.host.close();
+      fixture.store.close();
+    }
+  });
+
+  it("in the same turn adopts the parked ask and returns the answer", async () => {
+    const fixture = await reaskHost(async (bindings) => {
+      const ask = bindings.question?.ask;
+      if (ask === undefined) throw new Error("Missing Ask operation");
+      const parked = await ask({ questions, mode: "continue" });
+      const again = await ask({ questions, mode: "wait" });
+      return { parked, again };
+    }, 1);
+    let running: Promise<void> | undefined;
+    try {
+      await Effect.runPromise(
+        fixture.session.send("Choose storage", {
+          requestId: "same-turn",
+          delivery: "followUp",
+        }),
+      );
+      running = fixture.host.reconcile();
+      await expect
+        .poll(() => fixture.commands.call("list", {}))
+        .toMatchObject({ asks: [{ status: "live" }] });
+      const item = (await fixture.host.session("questions").read())
+        .attention[0];
+      if (item === undefined) throw new Error("Expected question attention");
+      expect(
+        await fixture.commands.call("answer", {
+          askId: item.id,
+          requestId: "answer-same-turn",
+          answers,
+        }),
+      ).toEqual({ result: "accepted", via: "in_turn" });
+      await running;
+      expect(fixture.result()).toEqual({
+        parked: { status: "parked", askId: item.id, note: mintedId },
+        again: { status: "answered", answers },
+      });
+    } finally {
+      await Effect.runPromise(fixture.session.abort);
+      await running;
+      await fixture.host.close();
+      fixture.store.close();
+    }
+  });
+
+  it("with two parallel waiters gives both the one answer", async () => {
+    const fixture = await reaskHost(async (bindings) => {
+      const ask = bindings.question?.ask;
+      if (ask === undefined) throw new Error("Missing Ask operation");
+      await ask({ questions, mode: "continue" });
+      return Promise.all([
+        ask({ questions, mode: "wait" }),
+        ask({ questions, mode: "wait" }),
+      ]);
+    }, 1);
+    let running: Promise<void> | undefined;
+    try {
+      await Effect.runPromise(
+        fixture.session.send("Choose storage", {
+          requestId: "parallel",
+          delivery: "followUp",
+        }),
+      );
+      running = fixture.host.reconcile();
+      await expect
+        .poll(() => fixture.commands.call("list", {}))
+        .toMatchObject({ asks: [{ status: "live" }] });
+      const item = (await fixture.host.session("questions").read())
+        .attention[0];
+      if (item === undefined) throw new Error("Expected question attention");
+      await fixture.commands.call("answer", {
+        askId: item.id,
+        requestId: "answer-parallel",
+        answers,
+      });
+      await running;
+      expect(fixture.result()).toEqual([
+        { status: "answered", answers },
+        { status: "answered", answers },
+      ]);
+      await fixture.host.drain();
+      const snapshot = await fixture.host.session("questions").read();
+      expect(snapshot.attention).toEqual([]);
+      expect(
+        snapshot.messages.filter(({ value }) => value.role === "user"),
+      ).toHaveLength(1);
+    } finally {
+      await Effect.runPromise(fixture.session.abort);
+      await running;
+      await fixture.host.close();
+      fixture.store.close();
+    }
+  });
+
+  it("is withdrawn by Stop during the adopted wait, and nothing is delivered later", async () => {
+    let call = 0;
+    const fixture = await reaskHost(async (bindings) => {
+      const ask = bindings.question?.ask;
+      if (ask === undefined) throw new Error("Missing Ask operation");
+      call += 1;
+      return ask({ questions, mode: call === 1 ? "continue" : "wait" });
+    }, 2);
+    let running: Promise<void> | undefined;
+    try {
+      const first = await fixture.park();
+      running = (await secondTurn(fixture)).running;
+      await Effect.runPromise(fixture.session.abort);
+      await running;
+      await fixture.host.drain();
+      const snapshot = await fixture.host.session("questions").read();
+      expect(snapshot.attention).toEqual([]);
+      expect(snapshot.pending.prompts).toEqual([]);
+      expect(
+        await fixture.commands.call("answer", {
+          askId: first.askId,
+          requestId: "after-stop",
+          answers,
+        }),
+      ).toEqual({ result: "closed", status: "cancelled" });
+      expect(
+        (await fixture.host.session("questions").read()).messages.filter(
+          ({ value }) => value.role === "user",
+        ),
+      ).toHaveLength(2);
+    } finally {
+      await Effect.runPromise(fixture.session.abort);
+      await running;
+      await fixture.host.close();
+      fixture.store.close();
+    }
+  });
+
+  it("with mode continue still parks, with a note the model relays", async () => {
+    const fixture = await reaskHost(async (bindings) => {
+      const ask = bindings.question?.ask;
+      if (ask === undefined) throw new Error("Missing Ask operation");
+      return ask({ questions, mode: "continue" });
+    }, 2);
+    try {
+      const first = await fixture.park();
+      expect(first.note).toMatch(/question card/);
+      await Effect.runPromise(
+        fixture.session.send("Ask me again", {
+          requestId: "ask-me-again",
+          delivery: "followUp",
+        }),
+      );
+      await fixture.host.drain();
+      expect(fixture.result()).toEqual({
+        status: "parked",
+        askId: first.askId,
+        note: first.note,
+      });
+      expect(await fixture.commands.call("list", {})).toMatchObject({
+        asks: [{ askId: first.askId, status: "parked" }],
+      });
+    } finally {
+      await fixture.host.close();
+      fixture.store.close();
+    }
+  });
 });
 
 it("a late ask still parks before the transport's 120 s cut, measured from the execute's start", async () => {
@@ -2077,7 +2316,7 @@ it("a late ask still parks before the transport's 120 s cut, measured from the e
     vi.setSystemTime(startedAt + 111_000);
     await expect
       .poll(fixture.result, { timeout: 3_000 })
-      .toEqual({ status: "parked", askId });
+      .toEqual({ status: "parked", askId, note: mintedId });
     await running;
   } finally {
     await Effect.runPromise(host.agent.session("questions").abort);

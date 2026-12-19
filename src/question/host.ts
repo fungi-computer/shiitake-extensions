@@ -64,9 +64,9 @@ const config = {
   routesToSender: false,
   idle: "Need a person's decision? forage.describe({path:'question'}) first.",
   guide:
-    "Question tools: ask, withdraw. An option may carry approves: {binding, method, input} for one member-scope App write. The Hub replaces its visible words; only a member selection authorizes the exact next call, once. Declined or expired means move on without retrying. Use question.ask for decisions that need a person's answer. Put the recommended option first; do not add Other, since free text is always available. Use credential tools for secrets. While a question is parked, finish independent work and end the turn.",
+    "Question tools: ask, withdraw. An option may carry approves: {binding, method, input} for one member-scope App write. The Hub replaces its visible words; only a member selection authorizes the exact next call, once. Declined or expired means move on without retrying. Use question.ask for decisions that need a person's answer. Put the recommended option first; do not add Other, since free text is always available. Use credential tools for secrets. While a question is parked, say the note it returns to the person, finish independent work and end the turn.",
   askDescription:
-    'Ask a person one or more questions; options follow the question module rules. Limits: 1 to 4 questions with distinct ids; each has an id (lowercase letters and digits, starting with a letter, words joined by - _ or ., at most 32 characters), a header (a short label, at most 12 characters), a question (at most 1000), and 2 to 4 options with distinct labels, each a label (at most 60) and a description (at most 300). No text may be blank. The call waits up to 90 seconds for the answer, or parks when the person types another message: end your turn and the answer arrives later as a follow-up (mode "continue" parks at once). Asking the same question again joins the open one. When another Agent sent you this work, your question goes to that Agent first and always parks: end your turn, and its answer arrives as a follow-up.',
+    'Ask a person one or more questions; options follow the question module rules. Limits: 1 to 4 questions with distinct ids; each has an id (lowercase letters and digits, starting with a letter, words joined by - _ or ., at most 32 characters), a header (a short label, at most 12 characters), a question (at most 1000), and 2 to 4 options with distinct labels, each a label (at most 60) and a description (at most 300). No text may be blank. The call waits up to 90 seconds for the answer, or parks when the person types another message: end your turn and the answer arrives later as a follow-up (mode "continue" parks at once). A parked result carries a note: tell the person what it says before you end your turn. Asking the same question again joins the open one: mode "wait" adopts it into this turn and waits for its answer, mode "continue" parks. When another Agent sent you this work, your question goes to that Agent first and always parks: end your turn, and its answer arrives as a follow-up.',
 };
 const Response = Schema.Union([
   Schema.Struct({ status: Schema.Literal("answered"), answers: Answers }),
@@ -1109,6 +1109,38 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/** Why a call returned parked; each reason has the one sentence the model relays. */
+type ParkedReason =
+  | "continue"
+  | "person_typed"
+  | "wait_ended"
+  | "routed"
+  | "no_window"
+  | "answer_follows";
+
+const parkedNotes = {
+  continue:
+    "The question is open in the person's question card and its answer arrives as a follow-up. Tell the person you are waiting for their answer, then end your turn.",
+  person_typed:
+    "The person sent another message, so the wait ended. The question is still open in their question card and its answer arrives as a follow-up. Tell the person you are waiting for it, then end your turn.",
+  wait_ended:
+    "The wait ended before the person answered. The question is still open in their question card and its answer arrives as a follow-up. Tell the person you are waiting for it, then end your turn.",
+  routed:
+    "The question went to the Agent that sent you this work, and its answer arrives as a follow-up. Say you are waiting for that answer, then end your turn.",
+  no_window:
+    "There was no time left to wait in this turn. The question is open in the person's question card and its answer arrives as a follow-up. Tell the person you are waiting for it, then end your turn.",
+  answer_follows:
+    "The answer to this question was already sent to you as a follow-up. Do not ask again; say you are acting on it when it arrives, then end your turn.",
+} satisfies Record<ParkedReason, string>;
+
+function parked(askId: string, reason: ParkedReason) {
+  return {
+    status: "parked" as const,
+    askId,
+    note: parkedNotes[reason],
+  };
+}
+
 async function waitForResponse(
   ctx: Context,
   askId: string,
@@ -1138,7 +1170,7 @@ async function waitForResponse(
             // A follow-up already carries the answer to the Agent; returning
             // it here too would deliver it twice.
             if (closed.value.delivery.via === "follow_up")
-              return { status: "parked" as const, askId };
+              return parked(askId, "answer_follows");
             // Same bookkeeping as a replayed in-turn answer, so settlement
             // can acknowledge this tool result.
             if (
@@ -1166,7 +1198,7 @@ async function waitForResponse(
           });
           if (now >= until || pendingInput) {
             yield* parkAsk(ctx, row);
-            return { status: "parked" as const, askId };
+            return parked(askId, pendingInput ? "person_typed" : "wait_ended");
           }
           return {
             status: "waiting" as const,
@@ -1197,6 +1229,7 @@ const ToolResult = z.union([
   z.strictObject({
     status: z.literal("parked"),
     askId: z.string(),
+    note: z.string(),
   }),
   z.strictObject({
     status: z.literal("answered"),
@@ -1383,9 +1416,46 @@ function replayQuestion(
   digest: string,
   key: string,
   expiry: string,
+  wait: Readonly<{ until: number; runAttemptId: string }> | undefined,
   toolCallId?: string,
 ) {
   return Effect.gen(function* () {
+    // A wait re-ask takes the open ask into this turn: same askId, rebound to
+    // this work so its answer, receipt and Stop all follow the turn that waits.
+    const adopt = (row: AskRow) =>
+      Effect.gen(function* () {
+        if (wait === undefined) return undefined;
+        const others = open.filter(
+          (other) =>
+            other.askId !== row.askId &&
+            other.workId === workId &&
+            other.status === "live",
+        );
+        if (others.length > 0)
+          return {
+            status: "refused" as const,
+            reason: "live_limit" as const,
+            askIds: others.map((other) => other.askId),
+          };
+        if (row.status !== "live" || row.runAttemptId !== wait.runAttemptId) {
+          const adopted: AskRow = {
+            ...row,
+            workId,
+            digest,
+            status: "live",
+            runAttemptId: wait.runAttemptId,
+            toolCallId,
+          };
+          yield* ctx.state.asks.put(adopted);
+          yield* ctx.attention.set(row.sessionId, askAttention(adopted));
+          yield* ctx.observe(row.sessionId);
+        }
+        return {
+          status: "waiting" as const,
+          askId: row.askId,
+          until: wait.until,
+        };
+      });
     const prior = open.find(
       (row) => row.workId === workId && row.digest === digest,
     );
@@ -1394,7 +1464,7 @@ function replayQuestion(
         yield* closeAsk(ctx, prior, prior.pending, null, toolCallId);
         return prior.pending;
       }
-      return { status: "parked" as const, askId: prior.askId };
+      return (yield* adopt(prior)) ?? parked(prior.askId, "continue");
     }
     // The same question already open in this Session, asked by an earlier turn,
     // is that question: join it instead of stacking a second card.
@@ -1408,16 +1478,13 @@ function replayQuestion(
         expiryKey(row) === expiry,
     );
     if (joined !== undefined)
-      return { status: "parked" as const, askId: joined.askId };
+      return (yield* adopt(joined)) ?? parked(joined.askId, "continue");
     const consumed = (yield* ctx.state.closed.page({
       index: digest,
       limit: 1,
     }))[0];
     if (consumed?.replay === "parked")
-      return {
-        status: "parked" as const,
-        askId: consumed.askId,
-      };
+      return parked(consumed.askId, "answer_follows");
     if (
       consumed?.outcome.status === "answered" ||
       consumed?.outcome.status === "declined" ||
@@ -1985,27 +2052,6 @@ export function questionExtensionFor(
                             ? parkAsk(ctx, row)
                             : Effect.succeed(row),
                         );
-                        const replay = yield* replayQuestion(
-                          ctx,
-                          open,
-                          workId,
-                          digest,
-                          contentKey(questions),
-                          expiry !== undefined
-                            ? JSON.stringify([
-                                expiry.action,
-                                expiry.afterMinutes,
-                              ])
-                            : "none",
-                          invocation.toolCallId,
-                        );
-                        if (replay !== undefined) return replay;
-                        if (open.length === ctx.config.maximumOpen)
-                          return {
-                            status: "refused" as const,
-                            reason: "session_limit" as const,
-                            askIds: open.map((row) => row.askId),
-                          };
                         const now = yield* Clock.currentTimeMillis;
                         // The wait ends before the execute deadline and before the
                         // transport's own cut, which runs from the execute's start.
@@ -2033,6 +2079,30 @@ export function questionExtensionFor(
                           value.mode === "wait" &&
                           window > 0 &&
                           waitingOn === null;
+                        const replay = yield* replayQuestion(
+                          ctx,
+                          open,
+                          workId,
+                          digest,
+                          contentKey(questions),
+                          expiry !== undefined
+                            ? JSON.stringify([
+                                expiry.action,
+                                expiry.afterMinutes,
+                              ])
+                            : "none",
+                          live
+                            ? { until: now + window, runAttemptId }
+                            : undefined,
+                          invocation.toolCallId,
+                        );
+                        if (replay !== undefined) return replay;
+                        if (open.length === ctx.config.maximumOpen)
+                          return {
+                            status: "refused" as const,
+                            reason: "session_limit" as const,
+                            askIds: open.map((row) => row.askId),
+                          };
                         const existingLive = open.filter(
                           (row) =>
                             row.workId === workId && row.status === "live",
@@ -2101,7 +2171,14 @@ export function questionExtensionFor(
                               askId: row.askId,
                               until: now + window,
                             }
-                          : { status: "parked" as const, askId: row.askId };
+                          : parked(
+                              row.askId,
+                              waitingOn !== null
+                                ? "routed"
+                                : value.mode === "wait"
+                                  ? "no_window"
+                                  : "continue",
+                            );
                       });
                     }),
                   }),

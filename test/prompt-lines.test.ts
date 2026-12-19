@@ -54,7 +54,7 @@ const rules = {
     "Put the recommended option first",
     "do not add Other",
     "Use credential tools for secrets",
-    "While a question is parked, finish independent work and end the turn",
+    "While a question is parked, say the note it returns to the person, finish independent work and end the turn",
   ],
 } as const;
 

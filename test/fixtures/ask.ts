@@ -184,7 +184,11 @@ export async function questionHost(
       await host.drain();
       expect(offered).toContain("question");
       return z
-        .object({ status: z.literal("parked"), askId: z.string() })
+        .object({
+          status: z.literal("parked"),
+          askId: z.string(),
+          note: z.string().optional(),
+        })
         .parse(result);
     },
   };

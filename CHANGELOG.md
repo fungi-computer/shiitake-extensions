@@ -1,5 +1,12 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.17.73
+
+### Patch Changes
+
+- @fungi.computer/session-wire@0.0.68
+  - @fungi.computer/shiitake@0.26.12
+
 ## 0.17.72
 
 ### Patch Changes

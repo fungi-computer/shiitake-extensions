@@ -1,5 +1,32 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.17.74
+
+### Patch Changes
+
+- Changes since 0.17.73:
+
+  - fix(tooling): pack each package once for every stranger proof
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/almanac@0.2.3
+  - @fungi.computer/cairn@0.1.2
+  - @fungi.computer/gills@0.4.2
+  - @fungi.computer/knapsack@0.4.78
+  - @fungi.computer/mycelium@0.6.27
+  - @fungi.computer/session-wire@0.0.69
+  - @fungi.computer/shiitake@0.27.0
+  - @fungi.computer/watchdog@0.4.2
+  - @fungi.computer/whistle@0.5.0
+
 ## 0.17.73
 
 ### Patch Changes

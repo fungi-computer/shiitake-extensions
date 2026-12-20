@@ -1,5 +1,16 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.17.70
+
+### Patch Changes
+
+- Updated dependencies
+  - @fungi.computer/watchdog@0.4.0
+  - @fungi.computer/session-wire@0.0.65
+  - @fungi.computer/shiitake@0.26.9
+  - @fungi.computer/mycelium@0.6.25
+  - @fungi.computer/knapsack@0.4.76
+
 ## 0.17.69
 
 ### Patch Changes

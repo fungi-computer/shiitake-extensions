@@ -2045,7 +2045,207 @@ it("asking the same question again in a later turn joins the open ask and never 
 });
 
 describe("a wait re-ask of a parked question", () => {
+  it("keeps identical questions from two sending Agents separate while an answer follows", async () => {
+    const other = {
+      agentId: "agent-other",
+      sessionId: "session-other",
+      name: "Other",
+    };
+    const allowAsk = Deferred.makeUnsafe<undefined>();
+    const finish = Deferred.makeUnsafe<undefined>();
+    let calls = 0;
+    let secondResult: SandboxValue;
+    const fixture = await questionHost(
+      { questions, mode: "wait" },
+      {
+        extensions: botanicalExtensionsWithSenderRouting(),
+        sender: scout,
+        turns: 2,
+        program: async (bindings) => {
+          const ask = bindings.question?.ask;
+          if (ask === undefined) throw new Error("Missing Ask operation");
+          if (++calls === 1) return ask({ questions, mode: "wait" });
+          await Effect.runPromise(Deferred.await(allowAsk));
+          const result = await ask({ questions, mode: "wait" });
+          secondResult = result;
+          await Effect.runPromise(Deferred.await(finish));
+          return result;
+        },
+      },
+    );
+    const { host, store } = fixture;
+    let running: Promise<void> | undefined;
+    try {
+      const first = await fixture.park();
+      if (host.mail === undefined) throw new Error("Missing mail host");
+      const from = {
+        kind: "agent" as const,
+        agentId: other.agentId,
+        sessionId: other.sessionId,
+      };
+      const meta = {
+        author: { id: other.agentId, name: other.name, kind: "agent" as const },
+      };
+      await Effect.runPromise(
+        host.mail.acceptMail(
+          {
+            key: "other-agent-same-question",
+            to: { kind: "agent", agentId: "child", sessionId: "questions" },
+            from,
+            replyTo: [from],
+            content: "Ask the same storage question",
+            createdAt: 2,
+            meta,
+          },
+          meta,
+        ),
+      );
+      running = host.drain();
+      await expect.poll(() => calls).toBe(2);
+      expect(
+        await questionOf(host).call(
+          "answerAgent",
+          {
+            askId: first.askId,
+            requestId: "first-agent-answer",
+            answers: { storage: { selected: ["SQLite"] } },
+          },
+          scout,
+        ),
+      ).toMatchObject({ result: { result: "accepted", via: "follow_up" } });
+      // B runs ahead of A's queued answer; that answer must not satisfy B's ask.
+      Effect.runSync(Deferred.succeed(allowAsk, undefined));
+      await expect.poll(() => secondResult).toMatchObject({ status: "parked" });
+      const second = z
+        .object({
+          status: z.literal("parked"),
+          askId: z.string(),
+          note: z.string(),
+        })
+        .parse(secondResult);
+      expect(second.askId).not.toBe(first.askId);
+      expect(second.note).not.toContain("already sent");
+      expect(await questionOf(host).call("list", {})).toMatchObject({
+        asks: [{ askId: second.askId, status: "parked", waitingOn: other }],
+      });
+      const before = await host.session("questions").read();
+      expect(before.attention.map(({ id }) => id)).toEqual([second.askId]);
+      expect(before.pending.prompts.map(({ requestId }) => requestId)).toEqual([
+        `ask:${first.askId}`,
+      ]);
+      expect(
+        await questionOf(host).call(
+          "answerAgent",
+          {
+            askId: second.askId,
+            requestId: "wrong-agent-answer",
+            answers: { storage: { selected: ["SQLite"] } },
+          },
+          scout,
+        ),
+      ).toMatchObject({ result: { result: "refused", reason: "not_sender" } });
+      expect(
+        await questionOf(host).call(
+          "answerAgent",
+          {
+            askId: second.askId,
+            requestId: "second-agent-answer",
+            answers: { storage: { selected: ["PostgreSQL"] } },
+          },
+          other,
+        ),
+      ).toMatchObject({ result: { result: "accepted", via: "follow_up" } });
+      Effect.runSync(Deferred.succeed(finish, undefined));
+      await running;
+      const settled = await host.session("questions").read();
+      const firstMessages = settled.messages.filter(
+        ({ origin }) =>
+          origin?.extensionId === questionId &&
+          origin.correlation === first.askId,
+      );
+      const secondMessages = settled.messages.filter(
+        ({ origin }) =>
+          origin?.extensionId === questionId &&
+          origin.correlation === second.askId,
+      );
+      expect(firstMessages).toHaveLength(1);
+      expect(firstMessages[0]?.value.content).toContain(
+        `Answer from Agent ${scout.agentId}`,
+      );
+      expect(firstMessages[0]?.value.content).toContain("SQLite");
+      expect(secondMessages).toHaveLength(1);
+      expect(secondMessages[0]?.value.content).toContain(
+        `Answer from Agent ${other.agentId}`,
+      );
+      expect(secondMessages[0]?.value.content).toContain("PostgreSQL");
+      expect(secondMessages[0]?.value.content).not.toContain("SQLite");
+      expect(settled.attention).toEqual([]);
+      expect(settled.pending.prompts).toEqual([]);
+    } finally {
+      Effect.runSync(Deferred.succeed(allowAsk, undefined));
+      Effect.runSync(Deferred.succeed(finish, undefined));
+      await Effect.runPromise(host.agent.session("questions").abort);
+      await running;
+      await host.close();
+      store.close();
+    }
+  });
+
   const answers = { storage: { selected: ["SQLite"] } };
+  const followsNote: unknown = expect.stringContaining("already sent");
+
+  it("returns answer follows when the answer wins before a later turn re-asks", async () => {
+    let call = 0;
+    const fixture = await reaskHost(async (bindings) => {
+      const ask = bindings.question?.ask;
+      if (ask === undefined) throw new Error("Missing Ask operation");
+      return ask({ questions, mode: ++call === 1 ? "continue" : "wait" });
+    }, 2);
+    let running: Promise<void> | undefined;
+    try {
+      const first = await fixture.park();
+      await Effect.runPromise(
+        fixture.session.send("Ask me again", {
+          requestId: "ask-me-again",
+          delivery: "followUp",
+        }),
+      );
+      expect(
+        await fixture.commands.call("answer", {
+          askId: first.askId,
+          requestId: "before-reask",
+          answers,
+        }),
+      ).toMatchObject({ result: "accepted", via: "follow_up" });
+      running = fixture.host.reconcile();
+      await expect.poll(fixture.result).toEqual({
+        status: "parked",
+        askId: first.askId,
+        note: followsNote,
+      });
+      await running;
+      const snapshot = await fixture.host.session("questions").read();
+      expect(snapshot.attention).toEqual([]);
+      expect(snapshot.pending.prompts).toHaveLength(1);
+      expect(snapshot.pending.prompts[0]?.requestId).toBe(`ask:${first.askId}`);
+      await fixture.host.drain();
+      settledDelivery(fixture, first.askId, "follow_up");
+      const settled = await fixture.host.session("questions").read();
+      const answerMessages = settled.messages.filter(
+        ({ value, origin }) =>
+          value.role === "user" &&
+          origin?.extensionId === questionId &&
+          origin.correlation === first.askId,
+      );
+      expect(answerMessages).toHaveLength(1);
+      expect(answerMessages[0]?.value.content).toContain("SQLite");
+    } finally {
+      await Effect.runPromise(fixture.session.abort);
+      await running;
+      await fixture.host.close();
+      fixture.store.close();
+    }
+  });
 
   async function reaskHost(
     program: NonNullable<
@@ -2065,7 +2265,7 @@ describe("a wait re-ask of a parked question", () => {
     fixture: Awaited<ReturnType<typeof reaskHost>>,
     status: "live" | "parked" = "live",
   ) {
-    await Effect.runPromise(
+    const accepted = await Effect.runPromise(
       fixture.session.send("Ask me again", {
         requestId: "ask-me-again",
         delivery: "followUp",
@@ -2075,8 +2275,353 @@ describe("a wait re-ask of a parked question", () => {
     await expect
       .poll(() => fixture.commands.call("list", {}))
       .toMatchObject({ asks: [{ status }] });
-    return { running };
+    return { running, workId: accepted.commandId };
   }
+
+  function records(
+    fixture: Awaited<ReturnType<typeof reaskHost>>,
+    collection: string,
+  ) {
+    return fixture.store.owner.sql
+      .exec(
+        `SELECT key, json_extract(value_json, '$.workId') AS workId,
+        json_extract(value_json, '$.status') AS status,
+        json_extract(value_json, '$.delivery.via') AS via,
+        json_extract(value_json, '$.delivery.status') AS deliveryStatus
+       FROM shiitake_extension_records WHERE extension_id = ? AND collection = ?`,
+        questionId,
+        collection,
+      )
+      .toArray();
+  }
+
+  function settledDelivery(
+    fixture: Awaited<ReturnType<typeof reaskHost>>,
+    askId: string,
+    via: string,
+  ) {
+    expect(records(fixture, "deliveries")).toEqual([]);
+    expect(records(fixture, "closed")).toEqual([
+      expect.objectContaining({ key: askId, via, deliveryStatus: "settled" }),
+    ]);
+  }
+
+  it.each(["answer first", "adopt first"] as const)(
+    "serializes an answer during transfer: %s",
+    async (order) => {
+      const entered = Deferred.makeUnsafe<undefined>();
+      const transfer = Deferred.makeUnsafe<undefined>();
+      let call = 0;
+      const fixture = await reaskHost(async (bindings) => {
+        const ask = bindings.question?.ask;
+        if (ask === undefined) throw new Error("Missing Ask operation");
+        if (++call === 1) return ask({ questions, mode: "continue" });
+        Effect.runSync(Deferred.succeed(entered, undefined));
+        await Effect.runPromise(Deferred.await(transfer));
+        return ask({ questions, mode: "wait" });
+      }, 2);
+      let running: Promise<void> | undefined;
+      try {
+        const first = await fixture.park();
+        await Effect.runPromise(
+          fixture.session.send("Ask me again", {
+            requestId: "transfer-turn",
+            delivery: "followUp",
+          }),
+        );
+        running = fixture.host.reconcile();
+        await Effect.runPromise(Deferred.await(entered));
+        if (order === "adopt first") {
+          Effect.runSync(Deferred.succeed(transfer, undefined));
+          await expect
+            .poll(() => fixture.commands.call("list", {}))
+            .toMatchObject({ asks: [{ askId: first.askId, status: "live" }] });
+        }
+        expect(
+          await fixture.commands.call("answer", {
+            askId: first.askId,
+            requestId: "during-transfer",
+            answers,
+          }),
+        ).toMatchObject({
+          result: "accepted",
+          via: order === "answer first" ? "follow_up" : "in_turn",
+        });
+        Effect.runSync(Deferred.succeed(transfer, undefined));
+        await expect.poll(fixture.result).toMatchObject(
+          order === "answer first"
+            ? {
+                status: "parked",
+                askId: first.askId,
+                note: followsNote,
+              }
+            : { status: "answered", answers },
+        );
+        await running;
+        const snapshot = await fixture.host.session("questions").read();
+        expect(snapshot.attention).toEqual([]);
+        expect(snapshot.pending.prompts).toHaveLength(
+          order === "answer first" ? 1 : 0,
+        );
+        await fixture.host.drain();
+        settledDelivery(
+          fixture,
+          first.askId,
+          order === "answer first" ? "follow_up" : "in_turn",
+        );
+        const settled = await fixture.host.session("questions").read();
+        const answerMessages = settled.messages.filter(
+          ({ value, origin }) =>
+            value.role === "user" &&
+            origin?.extensionId === questionId &&
+            origin.correlation === first.askId,
+        );
+        expect(answerMessages).toHaveLength(order === "answer first" ? 1 : 0);
+        if (order === "answer first")
+          expect(answerMessages[0]?.value.content).toContain("SQLite");
+      } finally {
+        Effect.runSync(Deferred.succeed(transfer, undefined));
+        await Effect.runPromise(fixture.session.abort);
+        await running;
+        await fixture.host.close();
+        fixture.store.close();
+      }
+    },
+  );
+
+  it("re-parks an adopted wait under its new turn before following up", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    let call = 0;
+    const fixture = await reaskHost(async (bindings) => {
+      const ask = bindings.question?.ask;
+      if (ask === undefined) throw new Error("Missing Ask operation");
+      return ask({ questions, mode: ++call === 1 ? "continue" : "wait" });
+    }, 2);
+    let running: Promise<void> | undefined;
+    try {
+      const first = await fixture.park();
+      const originalWork = records(fixture, "asks")[0]?.workId;
+      const second = await secondTurn(fixture);
+      running = second.running;
+      const adoptedWork = records(fixture, "asks")[0]?.workId;
+      expect(adoptedWork).toBe(second.workId);
+      expect(adoptedWork).not.toBe(originalWork);
+      vi.setSystemTime(Date.now() + 91_000);
+      await expect
+        .poll(fixture.result)
+        .toMatchObject({ status: "parked", askId: first.askId });
+      await running;
+      expect(records(fixture, "asks")).toEqual([
+        expect.objectContaining({
+          key: first.askId,
+          status: "parked",
+          workId: adoptedWork,
+        }),
+      ]);
+      expect(
+        await fixture.commands.call("answer", {
+          askId: first.askId,
+          requestId: "after-adopted-window",
+          answers,
+        }),
+      ).toMatchObject({ result: "accepted", via: "follow_up" });
+      // deliverResponse continues the work owned by this same ask record.
+      expect(records(fixture, "closed")).toEqual([
+        expect.objectContaining({
+          key: first.askId,
+          workId: adoptedWork,
+          via: "follow_up",
+        }),
+      ]);
+      expect(
+        (await fixture.host.session("questions").read()).pending.prompts,
+      ).toHaveLength(1);
+      await fixture.host.drain();
+      settledDelivery(fixture, first.askId, "follow_up");
+    } finally {
+      await Effect.runPromise(fixture.session.abort);
+      await running;
+      await fixture.host.close();
+      fixture.store.close();
+    }
+  });
+
+  it("recognizes a pending answer delivered by settlement before re-asking", async () => {
+    // Keep the waiter asleep so settlement owns delivery, regardless of CPU speed.
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const end = Deferred.makeUnsafe<undefined>();
+    let call = 0;
+    const fixture = await reaskHost(async (bindings) => {
+      const ask = bindings.question?.ask;
+      if (ask === undefined) throw new Error("Missing Ask operation");
+      if (++call !== 1) return ask({ questions, mode: "wait" });
+      // The execute finishes without consuming its still-pending Ask result.
+      return Promise.race([
+        ask({ questions, mode: "wait" }),
+        Effect.runPromise(Deferred.await(end)).then(() => "Turn ended"),
+      ]);
+    }, 2);
+    let running: Promise<void> | undefined;
+    try {
+      await Effect.runPromise(
+        fixture.session.send("Choose storage", {
+          requestId: "pending-at-settlement",
+          delivery: "followUp",
+        }),
+      );
+      running = fixture.host.reconcile();
+      await expect
+        .poll(() => fixture.commands.call("list", {}))
+        .toMatchObject({ asks: [{ status: "live" }] });
+      const first = (await fixture.host.session("questions").read())
+        .attention[0];
+      if (first === undefined) throw new Error("Missing live ask");
+      expect(
+        await fixture.commands.call("answer", {
+          askId: first.id,
+          requestId: "settle-pending-answer",
+          answers,
+        }),
+      ).toEqual({ result: "accepted", via: "in_turn" });
+      await Effect.runPromise(
+        fixture.session.send("Ask me again", {
+          requestId: "after-pending-settlement",
+          delivery: "followUp",
+        }),
+      );
+      Effect.runSync(Deferred.succeed(end, undefined));
+      await running;
+      expect(records(fixture, "closed")).toEqual([
+        expect.objectContaining({
+          key: first.id,
+          via: "follow_up",
+          deliveryStatus: "pending",
+        }),
+      ]);
+      running = fixture.host.reconcile();
+      await expect.poll(fixture.result).toMatchObject({
+        status: "parked",
+        askId: first.id,
+        note: followsNote,
+      });
+      await running;
+      const snapshot = await fixture.host.session("questions").read();
+      expect(snapshot.attention).toEqual([]);
+      expect(snapshot.pending.prompts).toHaveLength(1);
+      await fixture.host.drain();
+      settledDelivery(fixture, first.id, "follow_up");
+    } finally {
+      Effect.runSync(Deferred.succeed(end, undefined));
+      await Effect.runPromise(fixture.session.abort);
+      await running;
+      await fixture.host.close();
+      fixture.store.close();
+    }
+  });
+
+  it("opens a fresh card after the earlier follow-up has settled", async () => {
+    let call = 0;
+    const fixture = await reaskHost(async (bindings) => {
+      const ask = bindings.question?.ask;
+      if (ask === undefined) throw new Error("Missing Ask operation");
+      if (++call === 2) return "Received the answer";
+      return ask({ questions, mode: call === 1 ? "continue" : "wait" });
+    }, 3);
+    let running: Promise<void> | undefined;
+    try {
+      const first = await fixture.park();
+      await fixture.commands.call("answer", {
+        askId: first.askId,
+        requestId: "before-fresh-reask",
+        answers,
+      });
+      await fixture.host.drain();
+      settledDelivery(fixture, first.askId, "follow_up");
+      await Effect.runPromise(
+        fixture.session.send("Ask me again", {
+          requestId: "fresh-reask",
+          delivery: "followUp",
+        }),
+      );
+      running = fixture.host.reconcile();
+      await expect
+        .poll(() => fixture.commands.call("list", {}))
+        .toMatchObject({ asks: [{ status: "live" }] });
+      const item = (await fixture.host.session("questions").read())
+        .attention[0];
+      if (item === undefined) throw new Error("Missing fresh question card");
+      expect(item.id).not.toBe(first.askId);
+      await fixture.commands.call("answer", {
+        askId: item.id,
+        requestId: "fresh-answer",
+        answers,
+      });
+      await running;
+      expect(fixture.result()).toEqual({ status: "answered", answers });
+    } finally {
+      await Effect.runPromise(fixture.session.abort);
+      await running;
+      await fixture.host.close();
+      fixture.store.close();
+    }
+  });
+
+  it("does not adopt a live peer left under another turn after process loss", async () => {
+    let call = 0;
+    let secondResult: SandboxValue;
+    const fixture = await reaskHost(async (bindings) => {
+      const ask = bindings.question?.ask;
+      if (ask === undefined) throw new Error("Missing Ask operation");
+      const result = await ask({
+        questions,
+        mode: ++call === 1 ? "continue" : "wait",
+      });
+      if (call === 2) secondResult = result;
+      return result;
+    }, 2);
+    let running: Promise<void> | undefined;
+    try {
+      const first = await fixture.park();
+      const originalWork = records(fixture, "asks")[0]?.workId;
+      // Seed the durable live row that a lost earlier process can leave behind.
+      fixture.store.owner.sql.exec(
+        `UPDATE shiitake_extension_records SET value_json = json_set(value_json,
+          '$.status', 'live', '$.runAttemptId', 'lost-attempt')
+         WHERE extension_id = ? AND collection = 'asks' AND key = ?`,
+        questionId,
+        first.askId,
+      );
+      await Effect.runPromise(
+        fixture.session.send("Ask me again", {
+          requestId: "live-peer",
+          delivery: "followUp",
+        }),
+      );
+      running = fixture.host.reconcile();
+      await expect
+        .poll(() => secondResult)
+        .toEqual({ status: "parked", askId: first.askId, note: first.note });
+      await running;
+      expect(records(fixture, "asks")).toEqual([
+        expect.objectContaining({
+          key: first.askId,
+          status: "live",
+          workId: originalWork,
+        }),
+      ]);
+      expect(
+        (await fixture.host.session("questions").read()).attention.map(
+          ({ id }) => id,
+        ),
+      ).toEqual([first.askId]);
+      expect(records(fixture, "deliveries")).toEqual([]);
+    } finally {
+      await Effect.runPromise(fixture.session.abort);
+      await running;
+      await fixture.host.close();
+      fixture.store.close();
+    }
+  });
 
   it("in a later turn adopts the parked ask and returns the answer in that turn", async () => {
     let call = 0;

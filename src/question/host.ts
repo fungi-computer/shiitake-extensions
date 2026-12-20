@@ -1400,7 +1400,7 @@ function contentKey(questions: AskRow["questions"]): string {
 }
 
 /** What an ask does when nobody answers: its action and how long it waits. */
-function expiryKey(row: AskRow): string {
+function expiryKey(row: Pick<AskRow, "expiry" | "createdAt">): string {
   return row.expiry === null
     ? "none"
     : JSON.stringify([
@@ -1411,6 +1411,7 @@ function expiryKey(row: AskRow): string {
 
 function replayQuestion(
   ctx: Context,
+  sessionId: string,
   open: readonly AskRow[],
   workId: string,
   digest: string,
@@ -1456,51 +1457,118 @@ function replayQuestion(
           until: wait.until,
         };
       });
-    const prior = open.find(
-      (row) => row.workId === workId && row.digest === digest,
-    );
-    if (prior !== undefined) {
-      if (prior.status === "parked" && prior.pending !== null) {
-        yield* closeAsk(ctx, prior, prior.pending, null, toolCallId);
-        return prior.pending;
+    type Decision =
+      | { kind: "adopt" | "park"; row: AskRow }
+      | { kind: "answer_follows"; askId: string }
+      | { kind: "replay_outcome"; row: AskRow; answer: Response }
+      | {
+          kind: "replay_outcome";
+          closed: Schema.Schema.Type<typeof ClosedAsk>;
+          outcome: Exclude<
+            Schema.Schema.Type<typeof Outcome>,
+            { status: "cancelled" }
+          >;
+        }
+      | { kind: "new" };
+    const decision: Decision = yield* Effect.gen(function* () {
+      const prior = open.find(
+        (row) => row.workId === workId && row.digest === digest,
+      );
+      if (prior !== undefined) {
+        if (prior.status === "parked" && prior.pending !== null)
+          return {
+            kind: "replay_outcome" as const,
+            row: prior,
+            answer: prior.pending,
+          };
+        return {
+          kind: wait === undefined ? ("park" as const) : ("adopt" as const),
+          row: prior,
+        };
       }
-      return (yield* adopt(prior)) ?? parked(prior.askId, "continue");
-    }
-    // The same question already open in this Session, asked by an earlier turn,
-    // is that question: join it instead of stacking a second card.
-    const joined = open.find(
-      (row) =>
+      const matches = (row: AskRow) =>
         row.workId !== workId &&
         row.pending === null &&
         row.waitingOn === undefined &&
         contentKey(row.questions) === key &&
-        // A different expiry or action is a different decision: it never joins.
-        expiryKey(row) === expiry,
-    );
-    if (joined !== undefined)
-      return (yield* adopt(joined)) ?? parked(joined.askId, "continue");
-    const consumed = (yield* ctx.state.closed.page({
-      index: digest,
-      limit: 1,
-    }))[0];
-    if (consumed?.replay === "parked")
-      return parked(consumed.askId, "answer_follows");
-    if (
-      consumed?.outcome.status === "answered" ||
-      consumed?.outcome.status === "declined" ||
-      consumed?.outcome.status === "expired" ||
-      consumed?.outcome.status === "withdrawn" ||
-      consumed?.outcome.status === "undeliverable"
-    ) {
-      if (
-        consumed.delivery.via === "in_turn" &&
-        consumed.delivery.status === "pending" &&
-        toolCallId !== undefined
-      )
-        yield* recordDelivery(ctx, consumed, toolCallId);
-      return consumed.outcome;
+        expiryKey(row) === expiry;
+      // Only a parked peer can transfer custody across turns. A live peer
+      // still belongs to its original waiter, including after process loss.
+      const joined = open.find(
+        (row) => row.status === "parked" && matches(row),
+      );
+      if (joined !== undefined)
+        return {
+          kind: wait === undefined ? ("park" as const) : ("adopt" as const),
+          row: joined,
+        };
+      const livePeer = open.find(
+        (row) => row.status === "live" && matches(row),
+      );
+      if (livePeer !== undefined)
+        return { kind: "park" as const, row: livePeer };
+      // Closing removes the open row, and another turn has a different digest.
+      // Recent outcomes bound this Session's search for an answer already in flight.
+      const recent = yield* ctx.state.recent.get(sessionId);
+      if (Option.isSome(recent)) {
+        for (const outcome of recent.value.outcomes.slice(
+          0,
+          recentOutcomeLimit,
+        )) {
+          const found = yield* ctx.state.closed.get(outcome.askId);
+          if (Option.isNone(found)) continue;
+          const row = found.value;
+          if (
+            row.sessionId === sessionId &&
+            row.waitingOn === undefined &&
+            contentKey(row.questions) === key &&
+            expiryKey(row) === expiry &&
+            row.delivery.via === "follow_up" &&
+            row.delivery.status === "pending"
+          )
+            return { kind: "answer_follows" as const, askId: row.askId };
+        }
+      }
+      const consumed = (yield* ctx.state.closed.page({
+        index: digest,
+        limit: 1,
+      }))[0];
+      if (consumed?.replay === "parked")
+        return { kind: "answer_follows" as const, askId: consumed.askId };
+      if (consumed !== undefined && consumed.outcome.status !== "cancelled")
+        return {
+          kind: "replay_outcome" as const,
+          closed: consumed,
+          outcome: consumed.outcome,
+        };
+      return { kind: "new" as const };
+    });
+    switch (decision.kind) {
+      case "adopt":
+        return (
+          (yield* adopt(decision.row)) ?? parked(decision.row.askId, "continue")
+        );
+      case "park":
+        return parked(decision.row.askId, "continue");
+      case "answer_follows":
+        return parked(decision.askId, "answer_follows");
+      case "replay_outcome": {
+        if ("row" in decision) {
+          yield* closeAsk(ctx, decision.row, decision.answer, null, toolCallId);
+          return decision.answer;
+        }
+        const consumed = decision.closed;
+        if (
+          consumed.delivery.via === "in_turn" &&
+          consumed.delivery.status === "pending" &&
+          toolCallId !== undefined
+        )
+          yield* recordDelivery(ctx, consumed, toolCallId);
+        return decision.outcome;
+      }
+      case "new":
+        return undefined;
     }
-    return undefined;
   });
 }
 
@@ -2081,6 +2149,7 @@ export function questionExtensionFor(
                           waitingOn === null;
                         const replay = yield* replayQuestion(
                           ctx,
+                          sessionId,
                           open,
                           workId,
                           digest,

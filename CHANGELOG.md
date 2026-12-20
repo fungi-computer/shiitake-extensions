@@ -1,5 +1,20 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.17.78
+
+### Patch Changes
+
+- Changes since 0.17.77:
+
+  - fix(shiitake-extensions): keep routed question replays separate
+  - fix(shiitake-extensions): reuse answers in flight when re-asking
+
+- Updated dependencies
+  - @fungi.computer/knapsack@0.4.81
+  - @fungi.computer/mycelium@0.6.30
+  - @fungi.computer/shiitake@0.27.4
+  - @fungi.computer/session-wire@0.0.73
+
 ## 0.17.77
 
 ### Patch Changes

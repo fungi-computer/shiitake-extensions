@@ -1,8 +1,8 @@
 {
   "name": "@fungi.computer/shiitake-extensions",
   "version": "0.17.80",
-  "private": false,
   "author": "Levi <levi@technomancy.dev>",
+  "private": false,
   "description": "Botanical's product Shiitake extensions: goal, loop and Almanac on the generic extension surface",
   "type": "module",
   "exports": {

@@ -33,7 +33,7 @@ Ordinary roster when no created-Agent directory is available.
 ### goalExtensionFor()
 
 ```ts
-function goalExtensionFor(subagents?): RosteredExtensionV0;
+function goalExtensionFor(subagents?, beforeComplete?): RosteredExtensionV0;
 ```
 
 Botanical's Session goal; hosts with created-Agent facts include them in
@@ -41,9 +41,10 @@ progress.
 
 #### Parameters
 
-| Parameter    | Type                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `subagents?` | `Readonly`\<\{ `hasLiveChildCommand`: (`sessionId`) => `boolean`; `read`: (`sessionId`, `limit`) => `Promise`\<`Readonly`\<\{ `agents`: readonly `Readonly`\<\{ `agentId`: `string`; `name`: `string`; `sessionId`: ... \| ...; \}\>[]; `more`: `number`; \}\>\>; `open`: (`agentId`, `signal`) => `Promise`\<`Readonly`\<\{ `agent`: [`SubagentAgent`](../subagents/host.md#subagentagent); `release`: () => `Promise`\<`void`\>; \}\>\>; \}\> |
+| Parameter         | Type                                                                                                                                                                                                                                                                                                                                                                                                                                            | Description                                                            |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `subagents?`      | `Readonly`\<\{ `hasLiveChildCommand`: (`sessionId`) => `boolean`; `read`: (`sessionId`, `limit`) => `Promise`\<`Readonly`\<\{ `agents`: readonly `Readonly`\<\{ `agentId`: `string`; `name`: `string`; `sessionId`: ... \| ...; \}\>[]; `more`: `number`; \}\>\>; `open`: (`agentId`, `signal`) => `Promise`\<`Readonly`\<\{ `agent`: [`SubagentAgent`](../subagents/host.md#subagentagent); `release`: () => `Promise`\<`void`\>; \}\>\>; \}\> | -                                                                      |
+| `beforeComplete?` | (`sessionId`) => `Effect`\<`void`, `ExtensionCommandError`\>                                                                                                                                                                                                                                                                                                                                                                                    | Host admission that must settle before a model may request completion. |
 
 #### Returns
 

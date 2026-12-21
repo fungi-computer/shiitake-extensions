@@ -10,7 +10,10 @@ import { fromTypedSandbox } from "@fungi.computer/mycelium/typed-sandbox";
 import { bindSessionExtension } from "@fungi.computer/session-wire";
 import { ShiitakeError } from "@fungi.computer/session-wire";
 import type { ShiitakeEffectOptions } from "@fungi.computer/shiitake/effect";
-import { defineExtension } from "@fungi.computer/shiitake/extensions";
+import {
+  defineExtension,
+  ExtensionCommandError,
+} from "@fungi.computer/shiitake/extensions";
 import { ExtensionId } from "@fungi.computer/session-wire/extension-contract";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -58,12 +61,13 @@ async function openGoal(
   overrides: Parameters<typeof openAgent>[2] = {},
   store = sqliteOwner(),
   subagents?: SubagentSource,
+  beforeComplete?: (
+    sessionId: string,
+  ) => Effect.Effect<void, ExtensionCommandError>,
 ) {
   const host = await openAgent(
     store.owner,
-    grantAll([
-      subagents === undefined ? goalExtension : goalExtensionFor(subagents),
-    ]),
+    grantAll([goalExtensionFor(subagents, beforeComplete)]),
     overrides,
   );
   const session = host.session("garden");
@@ -3122,5 +3126,125 @@ it("a Session that ended a goal before the baseline existed keeps its open plan 
     expect(baselines).toHaveLength(2);
   } finally {
     await host.close();
+  }
+});
+
+it.each([false, true])(
+  "waits for the host's setup receipt before accepting completion (abort: %s)",
+  async (abort) => {
+    let entered: () => void = () => {
+      throw new Error("Receipt check was not armed");
+    };
+    const checking = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let commit: () => void = () => {
+      throw new Error("Receipt write was not armed");
+    };
+    const writing = new Promise<void>((resolve) => {
+      commit = resolve;
+    });
+    let finished = false;
+    const host = await openGoal(
+      {
+        tools: terminalTools("Setup hand-off complete"),
+        model: scriptedModel([
+          fauxAssistantMessage(fauxToolCall("execute", { code: "complete" }), {
+            stopReason: "toolUse",
+          }),
+          fauxAssistantMessage("Done"),
+        ]),
+      },
+      sqliteOwner(),
+      undefined,
+      (sessionId) =>
+        Effect.promise(async () => {
+          expect(sessionId).toBe("garden");
+          entered();
+          await writing;
+          expect(finished).toBe(true);
+        }),
+    );
+    let running: Promise<void> | undefined;
+    try {
+      await host.goal.call("set", {
+        objective: "Finish setup",
+        expectedRevision: null,
+        requestId: "setup-receipt-race",
+      });
+      running = host.reconcile();
+      await Promise.race([
+        checking,
+        running.then(() => {
+          throw new Error(
+            "Goal settled before checking the host's setup receipt",
+          );
+        }),
+      ]);
+      expect(await host.view()).toMatchObject({
+        value: { goal: { state: "active" }, ended: [] },
+      });
+      if (abort) await Effect.runPromise(host.agent.session("garden").abort);
+      finished = true;
+      commit();
+      await running;
+      if (abort) {
+        await host.drain();
+        expect(await host.view()).toMatchObject({
+          value: {
+            goal: { state: "paused", pauseCause: { kind: "cancelled" } },
+            ended: [],
+          },
+        });
+      } else {
+        expect(await host.view()).toMatchObject({
+          value: { goal: null, ended: [{ outcome: "achieved" }] },
+        });
+      }
+    } finally {
+      finished = true;
+      commit();
+      try {
+        await running;
+      } finally {
+        await host.dispose();
+      }
+    }
+  },
+);
+
+it("keeps a model's goal live when its host refuses completion without a setup receipt", async () => {
+  const host = await openGoal(
+    {
+      tools: terminalTools("Setup hand-off complete"),
+      model: scriptedModel([
+        fauxAssistantMessage(fauxToolCall("execute", { code: "complete" }), {
+          stopReason: "toolUse",
+        }),
+        fauxAssistantMessage("Setup still needs its completion receipt"),
+      ]),
+    },
+    sqliteOwner(),
+    undefined,
+    () =>
+      Effect.fail(
+        new ExtensionCommandError({
+          reason: "conflict",
+          message: "Setup receipt is missing",
+        }),
+      ),
+  );
+  try {
+    await host.goal.call("set", {
+      objective: "Finish setup",
+      expectedRevision: null,
+      requestId: "missing-setup-receipt",
+    });
+    await host.reconcile();
+    expect(await host.view()).toMatchObject({
+      value: { goal: { state: "active" }, ended: [] },
+    });
+  } finally {
+    await host.dispose();
   }
 });

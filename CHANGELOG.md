@@ -1,5 +1,15 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.17.80
+
+### Patch Changes
+
+- Republish current source after an earlier publication advanced npm beyond the
+  source version.
+- Changes since 0.17.78:
+
+  - fix(hub): require the setup receipt before goal completion
+
 ## 0.17.78
 
 ### Patch Changes

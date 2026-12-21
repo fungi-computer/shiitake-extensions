@@ -563,8 +563,18 @@ function toolCall<A>(
     ExtensionCommandError | ExtensionStateError,
     ExtensionTx | ExtensionRead
   >,
+  beforeTransaction?: Effect.Effect<void, ExtensionCommandError>,
+  signal?: AbortSignal,
 ): Promise<A> {
-  return Effect.runPromiseExit(ctx.transact(body)).then((exit) => {
+  const transaction = ctx.transact(body);
+  const program =
+    beforeTransaction === undefined
+      ? transaction
+      : beforeTransaction.pipe(Effect.flatMap(() => transaction));
+  return Effect.runPromiseExit(
+    program,
+    signal === undefined ? undefined : { signal },
+  ).then((exit) => {
     if (Exit.isSuccess(exit)) return exit.value;
     const failure = Cause.squash(exit.cause);
     return Promise.reject(
@@ -601,6 +611,9 @@ function goalModule(
   sessionId: string,
   workId: string,
   initialRevision: string | null,
+  beforeComplete?: (
+    sessionId: string,
+  ) => Effect.Effect<void, ExtensionCommandError>,
 ): ModuleRegistration {
   const currentGoal = Effect.gen(function* () {
     const found = yield* ctx.state.goals.get(sessionId);
@@ -774,7 +787,7 @@ function goalModule(
           state: z.enum(["active", "complete", "blocked", "cleared"]),
           reason: z.string(),
         }),
-        execute: ({ status, reason }) =>
+        execute: ({ status, reason }, invocation) =>
           toolCall(
             ctx,
             "update_goal",
@@ -828,6 +841,8 @@ function goalModule(
               });
               return { objective: goal.objective, state, reason: decoded };
             }),
+            status === "complete" ? beforeComplete?.(sessionId) : undefined,
+            invocation.signal,
           ),
       }),
     },
@@ -1190,6 +1205,10 @@ export const goalCatalog = catalog([
 /** Botanical's Session goal; hosts with created-Agent facts include them in progress. */
 export function goalExtensionFor(
   subagents?: SubagentSource,
+  /** Host admission that must settle before a model may request completion. */
+  beforeComplete?: (
+    sessionId: string,
+  ) => Effect.Effect<void, ExtensionCommandError>,
 ): RosteredExtensionV0 {
   return (
     defineExtension({
@@ -1282,6 +1301,7 @@ export function goalExtensionFor(
                     sessionId,
                     workId,
                     Option.isSome(found) ? found.value.revision : null,
+                    beforeComplete,
                   ),
                 ),
               ),

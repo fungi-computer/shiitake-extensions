@@ -1,5 +1,20 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.17.83
+
+### Patch Changes
+
+- Changes since 0.17.82:
+
+  - fix(whistle): guard native agent execution and form schemas
+
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/knapsack@0.5.0
+  - @fungi.computer/whistle@0.6.0
+  - @fungi.computer/session-wire@0.0.76
+  - @fungi.computer/shiitake@0.27.7
+
 ## 0.17.82
 
 ### Patch Changes

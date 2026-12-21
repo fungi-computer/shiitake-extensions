@@ -187,7 +187,7 @@ it("starts and controls /loop through typed text and words", async () => {
       ),
     ).resolves.toMatchObject({
       status: "failed",
-      error: { code: "interaction_required" },
+      error: { code: "human_confirmation_required" },
     });
   } finally {
     await client.dispose();

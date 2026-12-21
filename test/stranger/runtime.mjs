@@ -31,3 +31,28 @@ const { default: almanacClient } =
   await import("@fungi.computer/shiitake-extensions/almanac/client");
 assert.equal(almanacClient.id, "botanical-almanac");
 assert.deepEqual(almanacClient.contribute(undefined).panel, []);
+
+const { selectHome } =
+  await import("@fungi.computer/shiitake-extensions/home/client");
+const selections = [];
+await selectHome(
+  {
+    extension: (extension) => ({
+      call: (command, input) => {
+        selections.push({ extension, command, input });
+        return Promise.resolve({
+          type: "done",
+          notice: { type: "success", message: "Home: studio" },
+        });
+      },
+    }),
+  },
+  "studio",
+);
+assert.deepEqual(selections, [
+  {
+    extension: "botanical-home",
+    command: "home",
+    input: { name: "studio" },
+  },
+]);

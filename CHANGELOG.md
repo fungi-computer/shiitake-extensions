@@ -1,5 +1,19 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.17.84
+
+### Patch Changes
+
+- Changes since 0.17.83:
+
+  - fix(grove): select home through its public client
+
+- Updated dependencies
+  - @fungi.computer/whistle@0.6.1
+  - @fungi.computer/session-wire@0.0.77
+  - @fungi.computer/shiitake@0.27.8
+  - @fungi.computer/knapsack@0.5.1
+
 ## 0.17.83
 
 ### Patch Changes

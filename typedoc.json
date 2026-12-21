@@ -22,6 +22,7 @@
     "src/skills/source.ts",
     "src/skills/host.ts",
     "src/home/contract.ts",
+    "src/home/client.ts",
     "src/home/host.ts",
     "src/goal/client.ts",
     "src/loop/client.ts",

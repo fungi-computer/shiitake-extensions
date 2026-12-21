@@ -10,6 +10,7 @@ import { bindSessionExtension } from "@fungi.computer/session-wire";
 import * as Effect from "effect/Effect";
 import { expect, it } from "vitest";
 import { homeContract } from "../src/home/contract.js";
+import { selectHome } from "../src/home/client.js";
 import {
   homeExtension,
   homeGrant,
@@ -291,7 +292,9 @@ it("adopts a sole attachment once and never repicks a detached Home", async () =
     expect(await test.view()).toMatchObject({
       value: { attachmentId: "att_b" },
     });
-    await expect(test.choose("foreign")).rejects.toMatchObject({
+    await expect(
+      selectHome(test.host.session("garden"), "foreign"),
+    ).rejects.toMatchObject({
       boundary: "contract",
       cause: "invalid",
     });
@@ -309,7 +312,7 @@ it("captures ports and prompt once despite a human changing Home during a run", 
   const b = computer("b", calls);
   const test = await fixture([a, b]);
   try {
-    await test.choose("a");
+    await selectHome(test.host.session("garden"), "a");
     const before = test.captures();
     let changed = false;
     const readA = a.port.read;
@@ -321,7 +324,7 @@ it("captures ports and prompt once despite a human changing Home during a run", 
           const result = await readA(input, context);
           if (!changed) {
             changed = true;
-            await test.choose("b");
+            await selectHome(test.host.session("garden"), "b");
             test.attach([b, a]);
           }
           return result;

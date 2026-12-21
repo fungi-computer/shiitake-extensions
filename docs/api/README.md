@@ -16,6 +16,7 @@
 | [goal/client](goal/client.md)                               | -           |
 | [goal/contract](goal/contract.md)                           | -           |
 | [goal/host](goal/host.md)                                   | -           |
+| [home/client](home/client.md)                               | -           |
 | [home/contract](home/contract.md)                           | -           |
 | [home/host](home/host.md)                                   | -           |
 | [loop/client](loop/client.md)                               | -           |

@@ -55,3 +55,6 @@ export { entry24 };
 
 import * as almanacClient from "@fungi.computer/shiitake-extensions/almanac/client";
 export { almanacClient };
+
+import { selectHome } from "@fungi.computer/shiitake-extensions/home/client";
+export { selectHome };

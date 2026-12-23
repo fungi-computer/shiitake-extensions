@@ -1,5 +1,20 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.17.89
+
+### Patch Changes
+
+- Changes since 0.17.88:
+
+  - fix: distinguish team ai capacity from supplier failures
+
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/session-wire@0.0.82
+  - @fungi.computer/shiitake@0.28.0
+  - @fungi.computer/knapsack@0.6.3
+  - @fungi.computer/mycelium@0.6.34
+
 ## 0.17.88
 
 ### Patch Changes

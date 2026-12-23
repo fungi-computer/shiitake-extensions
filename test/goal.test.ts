@@ -3351,3 +3351,61 @@ it("keeps the complete person-set objective available after clearing, without a 
     await host.dispose();
   }
 });
+
+it("exhausted Team capacity retries currently pause an active goal until a person resumes it", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const faux = fauxModel([]);
+  const refused = fauxAssistantMessage("", { stopReason: "error" });
+  Object.assign(refused, {
+    modelFailure: { provider: "Fungi", cause: { code: "ai_rate_limited" } },
+  });
+  faux.setResponses(Array.from({ length: 4 }, () => refused));
+  const host = await openGoal({
+    model: {
+      acquire: () =>
+        Effect.succeed({
+          model: faux.model,
+          stream: faux.stream,
+          retryable: () => true,
+          retryAfterMs: () => 60_000,
+          release: Effect.void,
+        }),
+    },
+  });
+  let running: Promise<void> | undefined;
+  try {
+    await host.goal.call("set", {
+      objective: "Finish the work",
+      expectedRevision: null,
+      requestId: "capacity-goal",
+    });
+    running = host.drain();
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await vi.waitFor(async () => {
+        expect(
+          (await host.session("garden").read()).activity.retry?.attempt,
+        ).toBe(attempt);
+      });
+      expect(await host.view()).toMatchObject({
+        value: { goal: { state: "active" } },
+      });
+      await vi.advanceTimersByTimeAsync(60_000);
+    }
+    await running;
+    expect(await host.view()).toMatchObject({
+      value: { goal: { state: "paused", pauseCause: { kind: "failed" } } },
+    });
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await host.drain();
+    expect(await host.view()).toMatchObject({
+      value: { goal: { state: "paused" } },
+    });
+    expect(faux.state.callCount).toBe(4);
+    expect(await host.commands()).toBe(1);
+  } finally {
+    await vi.runAllTimersAsync();
+    await running;
+    await host.dispose();
+    vi.useRealTimers();
+  }
+});

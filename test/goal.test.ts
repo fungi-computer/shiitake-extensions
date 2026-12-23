@@ -3352,12 +3352,12 @@ it("keeps the complete person-set objective available after clearing, without a 
   }
 });
 
-it("exhausted Team capacity retries currently pause an active goal until a person resumes it", async () => {
+it("exhausted supplier rate-limit retries pause an active goal until a person resumes it", async () => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   const faux = fauxModel([]);
   const refused = fauxAssistantMessage("", { stopReason: "error" });
   Object.assign(refused, {
-    modelFailure: { provider: "Fungi", cause: { code: "ai_rate_limited" } },
+    modelFailure: { provider: "OpenAI", cause: { code: "rate-limit" } },
   });
   faux.setResponses(Array.from({ length: 4 }, () => refused));
   const host = await openGoal({
@@ -3377,7 +3377,7 @@ it("exhausted Team capacity retries currently pause an active goal until a perso
     await host.goal.call("set", {
       objective: "Finish the work",
       expectedRevision: null,
-      requestId: "capacity-goal",
+      requestId: "supplier-rate-limit-goal",
     });
     running = host.drain();
     for (let attempt = 1; attempt <= 3; attempt++) {

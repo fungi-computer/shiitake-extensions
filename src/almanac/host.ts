@@ -13,6 +13,7 @@ import {
   type ExtensionStateError,
   type ExtensionTx,
   type RosteredExtensionV0,
+  type SendInputV0,
 } from "@fungi.computer/shiitake/extensions";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -20,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import {
   afterAdmitted,
@@ -46,6 +48,16 @@ const config = {
 } as const;
 
 const collections = {
+  // Causality is private host state, not part of a person's schedule or tool input.
+  sources: defineCollection(
+    Schema.Struct({
+      scheduleId: Schedule.fields.id,
+      workId: Schema.NullOr(
+        Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+      ),
+    }),
+    { key: (source) => source.scheduleId },
+  ),
   schedules: defineCollection(Schedule, {
     key: (schedule) => schedule.id,
     index: (schedule) => schedule.state,
@@ -89,7 +101,11 @@ function sameSchedule(left: Schedule, right: Schedule): boolean {
 }
 
 /** Create or replay one schedule; its request id is its identity. */
-function create(ctx: Context, schedule: Schedule): Step<Schedule> {
+function create(
+  ctx: Context,
+  schedule: Schedule,
+  workId?: string,
+): Step<Schedule> {
   return Effect.gen(function* () {
     const existing = yield* ctx.state.schedules.get(schedule.id);
     if (Option.isSome(existing)) {
@@ -99,6 +115,10 @@ function create(ctx: Context, schedule: Schedule): Step<Schedule> {
       );
     }
     yield* ctx.state.schedules.put(schedule);
+    yield* ctx.state.sources.put({
+      scheduleId: schedule.id,
+      workId: workId ?? null,
+    });
     yield* ctx.timers.set(schedule.id, schedule.nextDueAt);
     return schedule;
   });
@@ -112,19 +132,24 @@ function createOneShot(
     sessionId: string;
     prompt: string;
     dueAt: number;
+    workId?: string;
   }>,
 ): Step<Schedule> {
-  return create(ctx, {
-    id: input.requestId,
-    sessionId: input.sessionId,
-    prompt: input.prompt,
-    cron: null,
-    nextDueAt: input.dueAt,
-    state: "active",
-    lastCommandId: null,
-    lastError: null,
-    attempt: 0,
-  });
+  return create(
+    ctx,
+    {
+      id: input.requestId,
+      sessionId: input.sessionId,
+      prompt: input.prompt,
+      cron: null,
+      nextDueAt: input.dueAt,
+      state: "active",
+      lastCommandId: null,
+      lastError: null,
+      attempt: 0,
+    },
+    input.workId,
+  );
 }
 
 /** Create a recurring cron schedule; its first occurrence follows now. */
@@ -136,22 +161,27 @@ function createRecurring(
     prompt: string;
     expression: string;
     timeZone: string;
+    workId?: string;
   }>,
 ): Step<Schedule> {
   return Effect.gen(function* () {
     const cron = { expression: input.expression, timeZone: input.timeZone };
     const now = yield* Clock.currentTimeMillis;
-    return yield* create(ctx, {
-      id: input.requestId,
-      sessionId: input.sessionId,
-      prompt: input.prompt,
-      cron,
-      nextDueAt: yield* nextOccurrence(cron, now),
-      state: "active",
-      lastCommandId: null,
-      lastError: null,
-      attempt: 0,
-    });
+    return yield* create(
+      ctx,
+      {
+        id: input.requestId,
+        sessionId: input.sessionId,
+        prompt: input.prompt,
+        cron,
+        nextDueAt: yield* nextOccurrence(cron, now),
+        state: "active",
+        lastCommandId: null,
+        lastError: null,
+        attempt: 0,
+      },
+      input.workId,
+    );
   });
 }
 
@@ -230,19 +260,29 @@ function fire(ctx: Context, id: string, now: number) {
     const found = yield* ctx.state.schedules.get(id);
     if (Option.isNone(found) || found.value.state !== "active") return;
     const schedule = found.value;
-    const admitted = yield* Effect.result(
-      ctx.send({
-        sessionId: schedule.sessionId,
-        requireExistingSession: schedule.lastCommandId !== null,
-        when: "now",
-        correlation: schedule.id,
-        prompt: {
-          text: schedule.prompt,
-          requestId: occurrenceKey(schedule),
-          delivery: "followUp",
-        },
-      }),
-    );
+    const source = yield* ctx.state.sources.get(schedule.id);
+    const priorWorkId =
+      schedule.lastCommandId ?? Option.getOrNull(source)?.workId;
+    const continued =
+      Option.isNone(source) && priorWorkId == null
+        ? [null]
+        : priorWorkId == null
+          ? undefined
+          : [priorWorkId];
+    let command: SendInputV0 = {
+      sessionId: schedule.sessionId,
+      requireExistingSession: schedule.lastCommandId !== null,
+      when: "now",
+      correlation: schedule.id,
+      prompt: {
+        text: schedule.prompt,
+        requestId: occurrenceKey(schedule),
+        delivery: "followUp",
+      },
+    };
+    if (continued !== undefined)
+      command = { ...command, continuesWorkIds: continued };
+    const admitted = yield* Effect.result(ctx.send(command));
     if (Result.isFailure(admitted) || admitted.success._tag === "NotReady") {
       const refused = afterRefused(
         schedule,
@@ -323,7 +363,11 @@ function projected(schedule: Schedule): z.output<typeof toolSchedule> {
 }
 
 /** The model-facing create/list/cancel, over the same commands the Hub and Local read. */
-function scheduleModule(ctx: Context, sessionId: string): ModuleRegistration {
+function scheduleModule(
+  ctx: Context,
+  sessionId: string,
+  workId: string,
+): ModuleRegistration {
   return Mycelium.module({
     id: "botanical.almanac",
     name: "schedule",
@@ -358,6 +402,7 @@ function scheduleModule(ctx: Context, sessionId: string): ModuleRegistration {
                 return projected(
                   yield* createRecurring(ctx, {
                     requestId,
+                    workId,
                     sessionId,
                     prompt,
                     expression: when.expression,
@@ -376,6 +421,7 @@ function scheduleModule(ctx: Context, sessionId: string): ModuleRegistration {
               return projected(
                 yield* createOneShot(ctx, {
                   requestId,
+                  workId,
                   sessionId,
                   prompt,
                   dueAt,
@@ -419,10 +465,12 @@ function scheduleModule(ctx: Context, sessionId: string): ModuleRegistration {
 /** Botanical's Almanac on Shiitake timers and the one admission door. */
 export const almanacExtension: RosteredExtensionV0 = defineExtension({
   id: almanacContract.id,
-  version: "1.3.0",
+  version: "2.0.0",
 })
   .config(config)
-  .state({ version: 1, migrations: {}, collections })
+  // Existing schedules remain intact. Missing source records mean unknown,
+  // never member authority, and are not filled with guessed values.
+  .state({ version: 2, migrations: { 1: (row) => [row] }, collections })
   .define({
     catalog: catalog([
       {
@@ -471,8 +519,8 @@ export const almanacExtension: RosteredExtensionV0 = defineExtension({
       },
     },
     prompt: () => Effect.succeed([{ name: "schedule", text: config.idle }]),
-    tools: (ctx, { sessionId }) =>
-      Effect.succeed(Option.some(scheduleModule(ctx, sessionId))),
+    tools: (ctx, { sessionId, workId }) =>
+      Effect.succeed(Option.some(scheduleModule(ctx, sessionId, workId))),
     hooks: { onTimer: (ctx, timer) => fire(ctx, timer.key, timer.firedAt) },
     commands: {
       specs: almanacContract.commands,

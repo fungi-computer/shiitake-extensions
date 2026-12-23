@@ -318,6 +318,39 @@ it("maps working, a question for a person, an approval for a person and an unrea
   });
 });
 
+it("reads a child in a state of a later host as unavailable, not as waiting on a person", async () => {
+  const worker = await child();
+  await send(worker, "job");
+  const access = childAccess(worker);
+  const parent = await parentWith(
+    { parent: [{ agentId: "agent-later", name: "Later", sessionId: "job" }] },
+    {
+      "agent-later": {
+        ...access,
+        listSessions: async (after) => {
+          const page = await access.listSessions(after);
+          return {
+            ...page,
+            sessions: page.sessions.map((row) =>
+              row.state === "unavailable" ? row : { ...row, state: "unknown" },
+            ),
+          };
+        },
+      },
+    },
+  );
+  await settle(parent, "parent", {
+    agents: [
+      {
+        agentId: "agent-later",
+        name: "Later",
+        sessionId: "job",
+        state: "unavailable",
+      },
+    ],
+  });
+});
+
 it("refreshes a working child's status at its exact conversation", async () => {
   const worker = await child();
   await send(worker, "job", false);

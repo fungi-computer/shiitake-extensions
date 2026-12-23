@@ -1,5 +1,25 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.17.90
+
+### Patch Changes
+
+- Changes since 0.17.89:
+
+  - fix(hub): remove hosted ai call-count admission
+  - fix(agents): preserve approval channel labels and origin proofs
+  - fix(agar): show a conversation whose state this App does not know
+  - fix(agent): retain host provenance across durable work
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/knapsack@0.6.4
+  - @fungi.computer/mycelium@0.6.35
+  - @fungi.computer/session-wire@0.0.83
+  - @fungi.computer/shiitake@0.28.1
+
 ## 0.17.89
 
 ### Patch Changes

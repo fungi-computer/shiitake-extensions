@@ -149,6 +149,8 @@ const GoalRow = Schema.Struct({
   revisionRequestId: Schema.String,
   /** Latest work whose settlement advances this goal. */
   trackedWorkId: Schema.String,
+  /** Goal-owned causal work; an independent turn never replaces its origin. */
+  causalWorkId: Schema.optionalKey(Schema.String),
 });
 type GoalRow = Schema.Schema.Type<typeof GoalRow>;
 
@@ -318,6 +320,9 @@ function continueIfIdle(ctx: Context, goal: GoalRow, requestId: string) {
       requireExistingSession: true,
       when: "idle",
       correlation: goal.revision,
+      continuesWorkIds: [
+        ...new Set([goal.causalWorkId ?? null, goal.trackedWorkId]),
+      ],
       prompt: {
         text: `Goal turn · ${goal.objective}`,
         requestId,
@@ -325,11 +330,13 @@ function continueIfIdle(ctx: Context, goal: GoalRow, requestId: string) {
       },
     })
     .pipe(
-      Effect.map((admitted): GoalRow =>
-        admitted._tag === "Accepted"
-          ? { ...goal, trackedWorkId: admitted.commandId }
-          : goal,
-      ),
+      Effect.map((admitted): GoalRow => {
+        if (admitted._tag !== "Accepted") return goal;
+        const next: GoalRow = { ...goal, trackedWorkId: admitted.commandId };
+        return goal.causalWorkId === undefined
+          ? next
+          : { ...next, causalWorkId: admitted.commandId };
+      }),
       Effect.catchTag("AdmissionError", (error) =>
         error.reason === "archived"
           ? Clock.currentTimeMillis.pipe(
@@ -431,6 +438,7 @@ function settle(ctx: Context, run: SettledRunV0, subagents?: SubagentSource) {
           revision: `run:${run.workId}`,
           revisionRequestId: `run:${run.workId}`,
           trackedWorkId: run.workId,
+          causalWorkId: run.workId,
           pauseCause: null,
           waiting: null,
           successor: null,
@@ -705,6 +713,7 @@ function goalModule(
                 revision: `run:${workId}`,
                 revisionRequestId: `run:${workId}`,
                 trackedWorkId: workId,
+                causalWorkId: workId,
                 pauseCause: null,
                 waiting: null,
                 successor: null,
@@ -999,6 +1008,7 @@ function setGoal(
       revision: `set:${input.requestId}`,
       revisionRequestId: input.requestId,
       trackedWorkId: admitted.commandId,
+      causalWorkId: admitted.commandId,
       pauseCause: null,
       waiting: null,
       successor: null,
@@ -1263,12 +1273,12 @@ export function goalExtensionFor(
   return (
     defineExtension({
       id: goalContract.id,
-      version: "7.0.0",
+      version: "8.0.0",
     })
       .config(config)
-      // A command anchor cannot be converted into a historical Session position.
-      // Old preview state must be republished separately, never guessed here.
-      .state({ version: 7, migrations: {}, collections })
+      // Retain supported saved rows exactly. An absent causal reference means
+      // origin unknown; it does not stop the goal or invent member authority.
+      .state({ version: 8, migrations: { 7: (row) => [row] }, collections })
       .define({
         attention: true,
         prompt: (ctx, { sessionId, origin }) =>

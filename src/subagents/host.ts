@@ -1,5 +1,5 @@
 import type {
-  SessionSummaryRow,
+  LaterSessionSummaryRow,
   SessionAgent,
   Session,
 } from "@fungi.computer/session-wire";
@@ -117,7 +117,7 @@ const settledState = {
 async function findSession(
   agent: SubagentAgent,
   sessionId: string,
-): Promise<SessionSummaryRow | undefined> {
+): Promise<LaterSessionSummaryRow | undefined> {
   let after: string | undefined;
   for (let page = 0; page < statusPages; page += 1) {
     const listed = await agent.listSessions(after);
@@ -194,6 +194,9 @@ async function status(
         (row.state === "running" || row.state === "errored")
       )
         return { ...selected, state: settledState[row.state] };
+      // A state of a later host: neither finished nor waiting on a person.
+      if (personal === undefined && row.state === "unknown")
+        return { ...selected, state: "unavailable" };
       if (personal === undefined && row.state === "done")
         return { ...selected, state: "idle" };
       const ask = openAsks.find((open) => open.waitingOn === undefined);

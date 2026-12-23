@@ -15,6 +15,7 @@ import {
   type ExtensionTx,
   type RosteredExtensionV0,
   type SettledRunV0,
+  type SendInputV0,
 } from "@fungi.computer/shiitake/extensions";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -137,9 +138,9 @@ function admitStart(
   ctx: Context,
   sessionId: string,
   loopId: string,
-  input: Readonly<{ prompt: string; requestId: string }>,
+  input: Readonly<{ prompt: string; requestId: string; workId?: string }>,
 ) {
-  return ctx.send({
+  let command: SendInputV0 = {
     sessionId,
     when: "now",
     correlation: loopId,
@@ -148,7 +149,10 @@ function admitStart(
       requestId: input.requestId,
       delivery: "followUp",
     },
-  });
+  };
+  if (input.workId !== undefined)
+    command = { ...command, continuesWorkIds: [input.workId] };
+  return ctx.send(command);
 }
 
 /**
@@ -158,7 +162,7 @@ function admitStart(
 function start(
   ctx: Context,
   sessionId: string,
-  input: Readonly<{ prompt: string; requestId: string }>,
+  input: Readonly<{ prompt: string; requestId: string; workId?: string }>,
   cron: LoopRow["cron"],
   origin: Loop["origin"] = "human",
 ) {
@@ -369,6 +373,7 @@ function fire(ctx: Context, sessionId: string, dueAt: number, now: number) {
     const admitted = yield* Effect.result(
       ctx.send({
         sessionId,
+        continuesWorkIds: [loop.commandId],
         requireExistingSession: true,
         when: "now",
         correlation: loop.loopId,
@@ -547,7 +552,7 @@ function loopModule(
               const result = yield* start(
                 ctx,
                 sessionId,
-                { prompt, requestId },
+                { prompt, requestId, workId },
                 cron,
                 "model",
               );

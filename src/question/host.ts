@@ -606,7 +606,7 @@ function deliverResponse(ctx: Context, row: AskRow, response: Response) {
         when: "now",
         correlation: row.askId,
         // The continued work keeps its sender, so a second question still waits on that Agent.
-        continuesWorkId: row.workId,
+        continuesWorkIds: [row.workId],
         prompt: {
           text: responsePrompt(row, response),
           requestId: `ask:${row.askId}`,

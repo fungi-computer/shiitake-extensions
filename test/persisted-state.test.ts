@@ -11,7 +11,36 @@ import { questionContract } from "../src/question/contract.js";
 import { questionExtension } from "../src/question/host.js";
 import { grantAll, openAgent, sqliteOwner } from "./fixtures/host.js";
 
-it("reopens current Goal/Loop/Plan state versions without rewriting their records", async () => {
+/** Leave a saved goal in the v7 representation, before causal provenance existed. */
+function retainPreOriginGoal(store: ReturnType<typeof sqliteOwner>): void {
+  store.owner.sql.exec(
+    "UPDATE shiitake_extension_state SET state_version = 7 WHERE extension_id = ?",
+    "botanical-session-goal",
+  );
+  const storedGoal = z
+    .object({ value_json: z.string() })
+    .parse(
+      store.owner.sql
+        .exec(
+          "SELECT value_json FROM shiitake_extension_records WHERE extension_id = ? AND collection = ?",
+          "botanical-session-goal",
+          "goals",
+        )
+        .one(),
+    );
+  const oldGoalValue = z
+    .record(z.string(), z.unknown())
+    .parse(JSON.parse(storedGoal.value_json));
+  delete oldGoalValue.causalWorkId;
+  store.owner.sql.exec(
+    "UPDATE shiitake_extension_records SET value_json = ? WHERE extension_id = ? AND collection = ?",
+    JSON.stringify(oldGoalValue),
+    "botanical-session-goal",
+    "goals",
+  );
+}
+
+it("reopens pre-origin Goal/Loop/Plan records without rewriting their bytes", async () => {
   const store = sqliteOwner();
   const roster = grantAll([goalExtension, loopExtension, planExtension]);
   let host = await openAgent(store.owner, roster);
@@ -60,6 +89,7 @@ it("reopens current Goal/Loop/Plan state versions without rewriting their record
       "botanical-session-loop",
       "loops",
     );
+    retainPreOriginGoal(store);
     const records = () =>
       store.owner.sql
         .exec(
@@ -93,7 +123,7 @@ it("reopens current Goal/Loop/Plan state versions without rewriting their record
         )
         .toArray(),
     ).toEqual([
-      { extension_id: "botanical-session-goal", state_version: 7 },
+      { extension_id: "botanical-session-goal", state_version: 8 },
       { extension_id: "botanical-session-loop", state_version: 3 },
       { extension_id: "botanical-session-plan", state_version: 2 },
     ]);
@@ -127,6 +157,7 @@ it("reopens Question v1 while leaving the retired installed Ask ledger untouched
       "botanical-session-ask",
       "botanical-session-question",
     );
+    retainPreOriginGoal(store);
     const records = () =>
       store.owner.sql
         .exec(
@@ -159,7 +190,7 @@ it("reopens Question v1 while leaving the retired installed Ask ledger untouched
         .toArray(),
     ).toEqual([
       { extension_id: "botanical-session-ask", state_version: 1 },
-      { extension_id: "botanical-session-goal", state_version: 7 },
+      { extension_id: "botanical-session-goal", state_version: 8 },
       { extension_id: "botanical-session-loop", state_version: 3 },
       { extension_id: "botanical-session-plan", state_version: 2 },
       { extension_id: "botanical-session-question", state_version: 1 },

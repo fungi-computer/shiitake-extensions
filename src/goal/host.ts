@@ -43,12 +43,15 @@ import {
   GoalCommandInput,
   goalContract,
   GoalReason,
+  GoalLabel,
+  goalLabelLimit,
   Objective,
 } from "./contract.js";
 import type { SubagentSource } from "../subagents/host.js";
 import {
   clearConfirmation,
   goalMenuPrompt,
+  endedGoalPrompt,
   replaceConfirmation,
 } from "./prompts.js";
 
@@ -65,7 +68,7 @@ const config = {
   continuation:
     "This continuation concerns only the current goal; it never replaces a new request from the person. Continue working toward the current goal described in the goal section. Find goal.get_goal and goal.update_goal with forage.search({query:'goal'}) and forage.describe. Audit every requirement against evidence before goal.update_goal({status:'complete', reason}). If the same external blocker persists for three goal turns, report blocked with a reason. Check for progress rather than repeating yourself. If there is nothing to do until something outside this turn happens (a child's reply, a person, the train, main), call goal.wait({reason, fallbackMinutes}) and end the turn instead of polling.",
   moduleDescription:
-    "Session goal tools: create_goal({objective}), get_goal({}), update_goal({status:'complete'|'blocked'|'clear'|'resume', reason}), wait({reason, fallbackMinutes}). " +
+    "Session goal tools: create_goal({objective,label?}), get_goal({}), update_goal({status:'complete'|'blocked'|'clear'|'resume', reason}), wait({reason, fallbackMinutes}). " +
     rules,
   createDescription:
     "Create a Session goal, including autonomously. Fails while a goal is active or paused; a finished goal is history. After update_goal complete (or clear on a paused goal) in this same run, it queues the replacement, which takes over when this run settles.",
@@ -140,6 +143,8 @@ const GoalRow = Schema.Struct({
   ),
   /** A replacement objective queued after this run's complete or clear. */
   successor: Schema.optionalKey(Schema.NullOr(Objective)),
+  /** Presentation name for that replacement, independent of its objective. */
+  successorLabel: Schema.optionalKey(Schema.NullOr(GoalLabel)),
   /** Request that set this revision; its retry replays. */
   revisionRequestId: Schema.String,
   /** Latest work whose settlement advances this goal. */
@@ -172,13 +177,15 @@ type Step<A> = Effect.Effect<
 >;
 
 function committed(row: GoalRow): Goal {
-  return {
+  const goal: Goal = {
     revision: row.revision,
     objective: row.objective,
     state: row.state,
     startedAt: row.startedAt,
     pauseCause: row.pauseCause,
   };
+  if (row.label !== undefined) Object.assign(goal, { label: row.label });
+  return goal;
 }
 
 function commitGoal(ctx: Context, row: GoalRow) {
@@ -236,6 +243,7 @@ function paused(
     pending: null,
     waiting: null,
     successor: null,
+    successorLabel: null,
   };
 }
 
@@ -265,6 +273,7 @@ function finishGoal(
       endedAt,
       afterSequence,
     };
+    if (goal.label !== undefined) Object.assign(ending, { label: goal.label });
     if (clearedBy !== undefined) Object.assign(ending, { clearedBy });
     yield* ctx.state.endings.put({
       sessionId: goal.sessionId,
@@ -425,7 +434,10 @@ function settle(ctx: Context, run: SettledRunV0, subagents?: SubagentSource) {
           pauseCause: null,
           waiting: null,
           successor: null,
+          successorLabel: null,
         };
+        if (goal.successorLabel != null)
+          Object.assign(next, { label: goal.successorLabel });
         yield* commitGoal(
           ctx,
           yield* continueIfIdle(ctx, next, `goal-continue:${run.workId}`),
@@ -634,21 +646,34 @@ function goalModule(
       create_goal: Mycelium.operation({
         replay: "unsafe",
         description: ctx.config.createDescription,
-        input: z.strictObject({ objective: toolObjective }),
+        input: z.strictObject({
+          objective: toolObjective,
+          label: z.string().min(1).max(goalLabelLimit).optional(),
+        }),
         output: z.strictObject({
           objective: toolObjective,
           state: z.literal("active"),
         }),
-        execute: ({ objective }) =>
+        execute: (input) =>
           toolCall(
             ctx,
             "create_goal",
             Effect.gen(function* () {
               const decoded = yield* Schema.decodeUnknownEffect(Objective)(
-                objective,
+                input.objective,
               ).pipe(
                 Effect.mapError(() => conflict("Goal objective is invalid")),
               );
+              const label =
+                input.label === undefined
+                  ? undefined
+                  : yield* Schema.decodeUnknownEffect(GoalLabel)(
+                      input.label,
+                    ).pipe(
+                      Effect.mapError((cause) =>
+                        conflict(`Goal label is invalid: ${cause.message}`),
+                      ),
+                    );
               const existing = yield* ctx.state.goals.get(sessionId);
               if (Option.isSome(existing)) {
                 // A goal this run already finished (complete, or clear of a
@@ -666,10 +691,11 @@ function goalModule(
                 yield* ctx.state.goals.put({
                   ...existing.value,
                   successor: decoded,
+                  successorLabel: label ?? null,
                 });
                 return { objective: decoded, state: "active" as const };
               }
-              yield* commitGoal(ctx, {
+              const created: GoalRow = {
                 sessionId,
                 objective: decoded,
                 state: "active",
@@ -682,7 +708,10 @@ function goalModule(
                 pauseCause: null,
                 waiting: null,
                 successor: null,
-              });
+                successorLabel: null,
+              };
+              if (label !== undefined) Object.assign(created, { label });
+              yield* commitGoal(ctx, created);
               yield* ctx.observe(sessionId);
               return { objective: decoded, state: "active" as const };
             }),
@@ -909,6 +938,7 @@ function setGoal(
     requestId: string;
     expectedRevision: string | null;
     adoptCommandId?: string;
+    label?: string;
   }>,
 ) {
   return Effect.gen(function* () {
@@ -948,7 +978,8 @@ function setGoal(
       if (
         current === undefined ||
         !retried ||
-        current.objective !== input.objective
+        current.objective !== input.objective ||
+        current.label !== input.label
       )
         return yield* Effect.fail(
           conflict("Session goal changed after this request was accepted"),
@@ -971,7 +1002,9 @@ function setGoal(
       pauseCause: null,
       waiting: null,
       successor: null,
+      successorLabel: null,
     };
+    if (input.label !== undefined) Object.assign(row, { label: input.label });
     // Adopted work that already settled left the Session idle: start the
     // first goal turn now. Otherwise its settlement does.
     const started =
@@ -1104,6 +1137,25 @@ function humanGoal(
       );
     }
     switch (input.action) {
+      case "inspect": {
+        if (input.closed === "close") return { type: "done" };
+        const history = Option.getOrUndefined(
+          yield* ctx.state.endings.get(sessionId),
+        );
+        const ended = history?.ended.find(
+          (row) => row.sequence === input.sequence,
+        );
+        return ended === undefined
+          ? done({
+              type: "info",
+              message: "This goal is no longer in this conversation’s history.",
+            })
+          : ask(
+              endedGoalPrompt(ended),
+              { action: "inspect", sequence: input.sequence },
+              "closed",
+            );
+      }
       case "clear-ask":
         // The menu's Clear: Keep is the focused answer to this destructive step.
         return ask(clearConfirmation, { action: "clear" }, "confirmed");
@@ -1132,6 +1184,13 @@ function humanGoal(
         );
       case "set": {
         const retried = current?.revisionRequestId === input.requestId;
+        const setting = {
+          objective: input.objective,
+          requestId: input.requestId,
+          expectedRevision: input.expectedRevision ?? current?.revision ?? null,
+        };
+        if (input.label !== undefined)
+          Object.assign(setting, { label: input.label });
         // Only a live or paused goal is current, so only it asks first.
         const replacing = current !== undefined && !retried;
         if (replacing && input.confirmed === false)
@@ -1139,19 +1198,10 @@ function humanGoal(
         if (replacing && input.confirmed !== true)
           return ask(
             replaceConfirmation(committed(current), input.objective),
-            {
-              action: "set",
-              objective: input.objective,
-              requestId: input.requestId,
-              expectedRevision: current.revision,
-            },
+            { ...setting, action: "set", expectedRevision: current.revision },
             "confirmed",
           );
-        yield* setGoal(ctx, sessionId, {
-          objective: input.objective,
-          requestId: input.requestId,
-          expectedRevision: input.expectedRevision ?? current?.revision ?? null,
-        });
+        yield* setGoal(ctx, sessionId, setting);
         // The committed Goal row already shows the state and objective.
         return { type: "done" };
       }

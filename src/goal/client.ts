@@ -2,7 +2,6 @@ import {
   defineClientEntry,
   type ClientContributionV1,
 } from "@fungi.computer/shiitake/client-entry";
-import type { RowV1 } from "@fungi.computer/gills";
 import { goalContract, type EndedGoal, type Goal } from "./contract.js";
 
 /** One footer line: the full objective stays in the row's detail. */
@@ -35,7 +34,9 @@ function currentRow(goal: Goal): ClientContributionV1["panel"][number] {
       : [];
   const row: ClientContributionV1["panel"][number] = {
     id: "goal",
-    title: [status, summary(goal.objective), ...reason].join(" · "),
+    title: [status, summary(goal.label ?? goal.objective), ...reason].join(
+      " · ",
+    ),
     tone: active ? "running" : "muted",
     actions: [
       {
@@ -54,13 +55,21 @@ function currentRow(goal: Goal): ClientContributionV1["panel"][number] {
 function endedCell(
   ended: EndedGoal,
 ): ClientContributionV1["timeline"]["cells"][number] {
-  const line: RowV1 = {
-    id: "goal-ended",
-    title: `${ended.outcome === "achieved" ? "Goal achieved" : "Goal cleared"} · ${summary(ended.objective)}`,
-    tone: ended.outcome === "achieved" ? "settled" : "muted",
-  };
+  const line: ClientContributionV1["timeline"]["cells"][number]["rows"][number] =
+    {
+      id: "goal-ended",
+      title: `${ended.outcome === "achieved" ? "Goal achieved" : "Goal cleared"} · ${summary(ended.label ?? ended.objective)}`,
+      actions: [
+        {
+          id: "goal",
+          label: "View goal",
+          input: { action: "inspect", sequence: ended.sequence },
+        },
+      ],
+      tone: ended.outcome === "achieved" ? "settled" : "muted",
+    };
   // An achieved goal keeps the model's evidence as the line's detail.
-  const row: RowV1 =
+  const row: typeof line =
     ended.reason === null ? line : { ...line, detail: ended.reason };
   return {
     id: String(ended.sequence),

@@ -16,6 +16,14 @@ export const Objective = Schema.String.pipe(
   Schema.check(Schema.isMaxLength(4_000)),
   Schema.check(Schema.isPattern(/\S/u, { message: "Goal objective is blank" })),
 );
+/** A short presentation label; it never replaces the operational objective. */
+export const goalLabelLimit = 80;
+/** A short presentation name; never a replacement for the complete objective. */
+export const GoalLabel = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(goalLabelLimit),
+  Schema.isPattern(/\S/u),
+);
 /** Nonblank explanation recorded when a goal is achieved. */
 export const GoalReason = Schema.String.pipe(
   Schema.check(Schema.isMinLength(1)),
@@ -53,6 +61,8 @@ export const Goal = Schema.Struct({
   revision: Schema.String,
   /** Objective being pursued by this Session. */
   objective: Objective,
+  /** Optional plain-language name, with the full objective retained separately. */
+  label: Schema.optionalKey(GoalLabel),
   /** Live, or paused until a person resumes it (a blocked goal is paused). */
   state: Schema.Literals(["active", "paused"]),
   /** When this goal was set, in epoch milliseconds. */
@@ -69,6 +79,8 @@ export const EndedGoal = Schema.Struct({
   sequence: Schema.Int.check(Schema.isGreaterThan(0)),
   /** Objective that finished or was cleared. */
   objective: Objective,
+  /** Optional plain-language name, with the full objective retained separately. */
+  label: Schema.optionalKey(GoalLabel),
   /** Whether the model achieved the goal or it was cleared. */
   outcome: Schema.Literals(["achieved", "cleared"]),
   /**
@@ -102,10 +114,20 @@ export const endedGoalLimit = 16;
  */
 export const GoalCommandInput = Schema.Union([
   Schema.Struct({
+    /** Read one finished goal without starting Agent work. */
+    action: Schema.Literal("inspect"),
+    /** The recorded ending to inspect in this Session. */
+    sequence: Schema.Int.check(Schema.isGreaterThan(0)),
+    /** Close the read-only goal details. */
+    closed: Schema.optionalKey(Schema.Literal("close")),
+  }),
+  Schema.Struct({
     /** Select the explicit goal-setting action. */
     action: Schema.Literal("set"),
     /** New objective supplied by the person. */
     objective: Objective,
+    /** Optional presentation name; the objective remains whole. */
+    label: Schema.optionalKey(GoalLabel),
     /** Idempotency key for setting this objective. */
     requestId: RequestId,
     /** The revision the human confirmed replacing, when they confirmed one. */
@@ -229,6 +251,8 @@ export const goalContract = {
       input: Schema.Struct({
         /** New objective to pursue. */
         objective: Objective,
+        /** Optional presentation name; never a completion or authority flag. */
+        label: Schema.optionalKey(GoalLabel),
         /** The revision the user saw, or null when they saw no goal. */
         expectedRevision: Schema.NullOr(Schema.String),
         /** Idempotency key for this setting command. */

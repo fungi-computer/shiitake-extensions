@@ -1,9 +1,11 @@
 import { expect, it } from "vitest";
+import { WhistlePromptSchema } from "@fungi.computer/whistle/wire";
 
 import { headline } from "../src/internal/headline.js";
 import type { Goal } from "../src/goal/contract.js";
 import {
   clearConfirmation,
+  endedGoalPrompt,
   goalMenuPrompt,
   replaceConfirmation,
 } from "../src/goal/prompts.js";
@@ -116,4 +118,35 @@ it("destructive confirmations keep the safe answer named and the facts short", (
     { label: "New", value: "Write the release notes" },
   ]);
   expect(replace.destructive).toBe(true);
+});
+
+it.each(["achieved", "cleared"] as const)(
+  "a maximum-length labelled %s ending fits the real Whistle prompt contract",
+  (outcome) => {
+    const prompt = endedGoalPrompt({
+      sequence: 1,
+      objective: "Keep the full objective available",
+      label: "x".repeat(80),
+      outcome,
+      reason: null,
+      endedAt: started,
+      afterSequence: 1,
+    });
+    expect(WhistlePromptSchema.safeParse(prompt).success).toBe(true);
+    expect(prompt.body).toBe("Keep the full objective available");
+  },
+);
+
+it("keeps the Goal outcome in a finished labelled goal's title", () => {
+  const prompt = endedGoalPrompt({
+    sequence: 1,
+    objective: "Inspect a sample",
+    label: "Security check",
+    outcome: "achieved",
+    reason: null,
+    endedAt: started,
+    afterSequence: 1,
+  });
+  expect(prompt.message).toBe("Goal achieved · Security check");
+  expect(prompt.body).toBe("Inspect a sample");
 });

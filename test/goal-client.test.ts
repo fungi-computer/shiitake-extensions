@@ -169,6 +169,13 @@ it("R3 chat: each finished goal is exactly one chat line at its committed Sessio
             title: "Goal achieved · Tidy the menus",
             detail: "Menus are tidy",
             tone: "settled",
+            actions: [
+              {
+                id: "goal",
+                label: "View goal",
+                input: { action: "inspect", sequence: 1 },
+              },
+            ],
           },
         ],
       },
@@ -183,6 +190,13 @@ it("R3 chat: each finished goal is exactly one chat line at its committed Sessio
             id: "goal-ended",
             title: "Goal cleared · Write the release notes",
             tone: "muted",
+            actions: [
+              {
+                id: "goal",
+                label: "View goal",
+                input: { action: "inspect", sequence: 2 },
+              },
+            ],
           },
         ],
       },
@@ -195,4 +209,60 @@ it("keeps a long objective whole in the detail while the line stays short", () =
   const [row] = contribution({ ...live, objective }).panel;
   expect(row?.title.length).toBeLessThan(120);
   expect(row?.detail).toBe(objective);
+});
+
+it("a finished long goal offers its full objective instead of losing it after the line is shortened", () => {
+  const objective = `Tidy ${"every menu ".repeat(300)}`;
+  const result = contribution(null, [
+    {
+      sequence: 1,
+      objective,
+      outcome: "achieved",
+      reason: "Verified the menus",
+      endedAt: startedAt,
+      afterSequence: 30,
+    },
+  ]);
+  const row = result.timeline.cells[0]?.rows[0];
+  expect(row?.actions).toContainEqual({
+    id: "goal",
+    label: "View goal",
+    input: { action: "inspect", sequence: 1 },
+  });
+});
+
+it("uses a setup label while keeping its operational objective in history", () => {
+  const objective =
+    "Finish setting up for you, including your first useful result, a name card and widget approvals.";
+  const result = contribution(null, [
+    {
+      sequence: 1,
+      objective,
+      label: "Setup",
+      outcome: "achieved",
+      reason: "Verified",
+      endedAt: startedAt,
+      afterSequence: 30,
+    },
+  ]);
+  expect(result.timeline.cells[0]?.rows[0]?.title).toBe(
+    "Goal achieved · Setup",
+  );
+});
+
+it("keeps the host-owned Goal achieved prefix before an Agent's label", () => {
+  const result = contribution(null, [
+    {
+      sequence: 1,
+      objective: "Inspect a sample",
+      label: "Security check",
+      outcome: "achieved",
+      reason: "Agent's evidence",
+      endedAt: startedAt,
+      afterSequence: 30,
+    },
+  ]);
+  expect(result.timeline.cells[0]?.rows[0]?.title).toBe(
+    "Goal achieved · Security check",
+  );
 });

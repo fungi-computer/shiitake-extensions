@@ -3248,3 +3248,106 @@ it("keeps a model's goal live when its host refuses completion without a setup r
     await host.dispose();
   }
 });
+
+it("keeps a model-created setup label separate from its full goal and opens the real finished receipt without another model call", async () => {
+  const objective =
+    "Finish setting up for you, including your first useful result, a name card and widget approvals.";
+  const faux = fauxModel([
+    fauxAssistantMessage(fauxToolCall("execute", { code: "finish setup" }), {
+      stopReason: "toolUse",
+    }),
+    fauxAssistantMessage("You are set up."),
+  ]);
+  const host = await openGoal({
+    model: {
+      acquire: () =>
+        Effect.succeed({
+          retryable: () => false,
+          model: faux.model,
+          stream: faux.stream,
+          release: Effect.void,
+        }),
+    },
+    tools: {
+      modules: [],
+      sources: [],
+      sandbox: fromTypedSandbox({
+        execute: async ({ bindings }) => {
+          const create = bindings.goal?.create_goal;
+          const complete = bindings.goal?.update_goal;
+          if (create === undefined || complete === undefined)
+            throw new Error("Missing goal tools");
+          await create({ objective, label: "Setup" });
+          return complete({
+            status: "complete",
+            reason: "Verified every setup requirement",
+          });
+        },
+      }),
+    },
+  });
+  try {
+    await Effect.runPromise(
+      host.agent
+        .session("garden")
+        .send("Set me up", { requestId: "labelled-setup" }),
+    );
+    await host.drain();
+    expect(await host.view()).toMatchObject({
+      value: {
+        goal: null,
+        ended: [{ objective, label: "Setup", outcome: "achieved" }],
+      },
+    });
+    const calls = faux.state.callCount;
+    expect(
+      await host.goal.call("goal", { action: "inspect", sequence: 1 }),
+    ).toMatchObject({
+      type: "prompt",
+      prompt: { message: "Goal achieved · Setup", body: objective },
+    });
+    expect(
+      await host.goal.call("goal", {
+        action: "inspect",
+        sequence: 1,
+        closed: "close",
+      }),
+    ).toEqual({ type: "done" });
+    expect(faux.state.callCount).toBe(calls);
+  } finally {
+    await host.dispose();
+  }
+});
+
+it("keeps the complete person-set objective available after clearing, without a model turn", async () => {
+  const objective = `Tidy ${"every menu ".repeat(300)}`;
+  const faux = fauxModel([]);
+  const host = await openGoal({
+    model: {
+      acquire: () =>
+        Effect.succeed({
+          retryable: () => false,
+          model: faux.model,
+          stream: faux.stream,
+          release: Effect.void,
+        }),
+    },
+  });
+  try {
+    await host.goal.call("set", {
+      objective,
+      expectedRevision: null,
+      requestId: "long-person-goal",
+    });
+    await host.goal.call("clear", {});
+    expect(
+      await host.goal.call("goal", { action: "inspect", sequence: 1 }),
+    ).toMatchObject({
+      type: "prompt",
+      prompt: { message: "Goal cleared", body: objective },
+    });
+    expect(faux.state.callCount).toBe(0);
+  } finally {
+    await host.dispose();
+  }
+});

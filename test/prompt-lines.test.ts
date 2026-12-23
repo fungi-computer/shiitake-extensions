@@ -17,7 +17,7 @@ const idleLineLimit = 100;
 /** Every rule an extension's old guide told the model, as it must now be described. */
 const rules = {
   goal: [
-    "create_goal({objective})",
+    "create_goal({objective,label?})",
     "get_goal({})",
     "update_goal({status:'complete'|'blocked'|'clear'|'resume', reason})",
     "You may start a goal yourself",

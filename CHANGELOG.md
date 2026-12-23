@@ -1,5 +1,24 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.17.88
+
+### Patch Changes
+
+- Changes since 0.17.87:
+
+  - fix(approvals): preserve reviewed text and require explicit choices
+  - fix(conversations): keep approvals neutral and align choices
+  - fix(grove): use public types for goal prompts
+  - fix(grove): show a plain setup ending and full goal details
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/knapsack@0.6.2
+  - @fungi.computer/mycelium@0.6.33
+  - @fungi.computer/shiitake@0.27.12
+  - @fungi.computer/session-wire@0.0.81
+
 ## 0.17.87
 
 ### Patch Changes

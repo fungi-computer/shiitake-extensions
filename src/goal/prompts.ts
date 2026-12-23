@@ -1,10 +1,7 @@
-import type { WhistlePrompt } from "@fungi.computer/whistle";
+import type { WhistlePromptOf } from "@fungi.computer/whistle/wire";
 
 import { headline, titleLimit } from "../internal/headline.js";
-import type { Goal } from "./contract.js";
-
-type ChoicePrompt = Extract<WhistlePrompt, { type: "choice" }>;
-type ConfirmationPrompt = Extract<WhistlePrompt, { type: "confirmation" }>;
+import type { EndedGoal, Goal } from "./contract.js";
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
@@ -73,7 +70,7 @@ export function goalMenuPrompt(goal: Goal, now: number) {
       { value: "replace", label: "Replace goal…" },
       { value: "clear-ask", label: "Clear goal…", destructive: true },
     ],
-  } satisfies ChoicePrompt;
+  } satisfies WhistlePromptOf<"choice">;
   // A one-sentence goal is already the title; only longer text gets a body.
   return full.replace(/\s+/gu, " ").trim() === name
     ? menu
@@ -88,7 +85,7 @@ export const clearConfirmation = {
   confirmLabel: "Clear goal",
   cancelLabel: "Keep goal",
   destructive: true,
-} satisfies ConfirmationPrompt;
+} satisfies WhistlePromptOf<"confirmation">;
 
 /** The destructive step after typing a replacement goal. */
 export function replaceConfirmation(current: Goal, replacement: string) {
@@ -109,5 +106,23 @@ export function replaceConfirmation(current: Goal, replacement: string) {
     confirmLabel: "Replace and start",
     cancelLabel: "Keep current goal",
     destructive: true,
-  } satisfies ConfirmationPrompt;
+  } satisfies WhistlePromptOf<"confirmation">;
+}
+
+/** Read-only history: the complete objective stays available without an Agent turn. */
+export function endedGoalPrompt(goal: EndedGoal): WhistlePromptOf<"choice"> {
+  const outcome =
+    goal.outcome === "achieved" ? "Goal achieved" : "Goal cleared";
+  return {
+    type: "choice",
+    message:
+      goal.label === undefined
+        ? outcome
+        : `${outcome} · ${headline(goal.label, titleLimit - outcome.length - 3)}`,
+    body: goal.objective,
+    bodyLabel: "Goal",
+    details:
+      goal.reason === null ? [] : [{ label: "Result", value: goal.reason }],
+    options: [{ value: "close", label: "Close" }],
+  };
 }

@@ -1,7 +1,7 @@
 import type { WhistlePrompt } from "@fungi.computer/whistle";
 
 import { headline, titleLimit } from "../internal/headline.js";
-import type { Loop } from "./contract.js";
+import { loopWaitWords, type Loop } from "./contract.js";
 
 type ChoicePrompt = Extract<WhistlePrompt, { type: "choice" }>;
 type ConfirmationPrompt = Extract<WhistlePrompt, { type: "confirmation" }>;
@@ -15,8 +15,9 @@ export function loopMenuPrompt(loop: Loop) {
   const menu = {
     type: "choice",
     message: `${lead}${name}`,
-    summary:
-      loop.mode === "self_paced"
+    summary: loop.waitsForAnswer
+      ? `${loopWaitWords}.`
+      : loop.mode === "self_paced"
         ? "The Agent decides when to run it again."
         : "It runs again on a fixed schedule.",
     facts: [

@@ -89,6 +89,12 @@ async function openLoop(
     loop,
     userPrompts,
     view: async () => loop.view(await session.read()),
+    loopRow: async () => {
+      const view = loop.view(await session.read());
+      if (view.status !== "running" || view.value === null)
+        throw new Error("The Session has no loop");
+      return view.value.loop;
+    },
     dispose: async () => {
       await host.close();
       store.close();
@@ -96,7 +102,7 @@ async function openLoop(
   };
 }
 
-it("controls the identified Loop, not its replacement, without cancelling accepted work", async () => {
+it("controls the identified Loop, not its replacement, and stops only work that has not started", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-09-26T12:00:00Z"));
   const host = await openLoop();
@@ -142,16 +148,16 @@ it("controls the identified Loop, not its replacement, without cancelling accept
         loop: { loopId: replacement.loop.loopId, state: "active" },
       },
     });
-    // Delete, too, leaves an already accepted occurrence and its history intact.
+    // Stop takes back an occurrence that has not started and keeps the history.
     await directory.call("stopLoop", {
       sessionId: "kiln",
       loopId: replacement.loop.loopId,
     });
     await host.drain();
-    expect(await host.userPrompts()).toBe(2);
+    expect(await host.userPrompts()).toBe(1);
     vi.setSystemTime(new Date("2026-09-26T16:00:00Z"));
     await host.drain();
-    expect(await host.userPrompts()).toBe(2);
+    expect(await host.userPrompts()).toBe(1);
     expect(await host.pendingWork()).toEqual({
       pending: false,
       nextWakeAt: null,
@@ -789,7 +795,7 @@ it("resets the failure count after the first successful retried tick", async () 
   }
 });
 
-it("does not retry a cancelled tick", async () => {
+it("does not retry a cancelled tick by itself", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   const host = await openLoop({
     model: scriptedModel([fauxAssistantMessage("", { stopReason: "aborted" })]),
@@ -803,7 +809,7 @@ it("does not retry a cancelled tick", async () => {
     expect(await host.view()).toMatchObject({
       value: {
         loop: {
-          state: "cancelled",
+          state: "paused",
           consecutiveFailures: 0,
           nextDueAt: null,
         },
@@ -933,7 +939,7 @@ it("offers model loop control in an ordinary run and stops from a foreign-to-loo
   }
 });
 
-it("expires fixed interval loops without admitting a late occurrence", async () => {
+it("keeps a fixed interval loop running until it is stopped", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   const now = Date.parse("2026-10-06T12:00:00Z");
   vi.setSystemTime(now);
@@ -941,23 +947,19 @@ it("expires fixed interval loops without admitting a late occurrence", async () 
   try {
     await host.loop.call("startFixedInterval", {
       prompt: "Check",
-      requestId: "expiry",
+      requestId: "no-end",
       expression: "0 * * * *",
       timeZone: "UTC",
     });
     await host.drain();
-    vi.setSystemTime(now + 7 * 24 * 60 * 60 * 1000);
+    vi.setSystemTime(now + 30 * 24 * 60 * 60 * 1000);
     await host.drain();
-    expect(await host.userPrompts()).toBe(1);
+    expect(await host.userPrompts()).toBe(2);
     expect(await host.view()).toMatchObject({
-      value: {
-        loop: {
-          state: "finished",
-          reason:
-            "fixed interval expired after 7 days; start a new loop to continue",
-        },
-      },
+      value: { loop: { state: "active", reason: null } },
     });
+    await host.loop.call("stop", {});
+    expect((await host.pendingWork()).nextWakeAt).toBeNull();
   } finally {
     await host.dispose();
   }
@@ -1104,3 +1106,175 @@ it("fails a due loop occurrence without recreating its deleted Session", async (
     await host.dispose();
   }
 });
+
+it("keeps one waiting tick while other chats keep the Agent busy", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const at = (minute: number) => {
+    vi.setSystemTime(Date.parse("2026-12-24T12:00:00Z") + minute * 60_000);
+  };
+  at(0);
+  const host = await openLoop();
+  try {
+    await host.loop.call("loop", {
+      action: "start",
+      text: "1m Check the kiln",
+      requestId: "busy",
+    });
+    await host.drain();
+    for (let index = 0; index < 8; index += 1)
+      await Effect.runPromise(
+        host.agent
+          .session(`other-${String(index)}`)
+          .send("Think", { requestId: "busy", delivery: "followUp" }),
+      );
+    // Every pass runs one job, and each takes a minute here.
+    let most = 0;
+    for (let minute = 1; minute <= 12; minute += 1) {
+      at(minute);
+      await host.reconcile();
+      const { pending } = await host.session("kiln").read();
+      most = Math.max(most, pending.prompts.length);
+    }
+    expect(most).toBe(1);
+  } finally {
+    await host.dispose();
+  }
+});
+
+it.each([
+  ["45m", ["12:45", "13:30", "14:15"]],
+  ["50m", ["12:50", "13:40", "14:30"]],
+  ["7h", ["19:00", "02:00", "09:00"]],
+])("runs every %s at even times", async (every, times) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-24T12:00:00Z"));
+  const host = await openLoop();
+  try {
+    await host.loop.call("loop", {
+      action: "start",
+      text: `${every} Check the kiln`,
+      requestId: every,
+    });
+    await host.drain();
+    for (const time of times) {
+      const dueAt = (await host.loopRow()).nextDueAt;
+      if (dueAt === null) throw new Error("The loop has no next time");
+      expect(new Date(dueAt).toISOString().slice(11, 16)).toBe(time);
+      vi.setSystemTime(dueAt);
+      await host.drain();
+    }
+    expect(await host.userPrompts()).toBe(1 + times.length);
+  } finally {
+    await host.dispose();
+  }
+});
+
+/** The stored loop row and its state version, as an earlier build left them. */
+function storeLoopAs(
+  store: ReturnType<typeof sqliteOwner>,
+  version: number,
+  change: string,
+) {
+  store.owner.sql.exec(
+    `UPDATE shiitake_extension_records SET value_json = ${change}
+     WHERE extension_id = ? AND collection = 'loops'`,
+    loopContract.id,
+  );
+  store.owner.sql.exec(
+    "UPDATE shiitake_extension_state SET state_version = ? WHERE extension_id = ?",
+    version,
+    loopContract.id,
+  );
+}
+
+const longGone = String(Date.parse("2026-12-01T00:00:00Z"));
+
+it.each([
+  {
+    from: "v3 with an expiry",
+    version: 3,
+    change: `json_set(value_json, '$.expiresAt', ${longGone})`,
+    times: ["12:45", "13:30", "14:15"],
+  },
+  {
+    from: "v4 with an interval and an expiry, as this fix first stored it",
+    version: 4,
+    change: `json_set(value_json, '$.expiresAt', ${longGone}, '$.cron', json('null'), '$.interval', json_object('everyMs', 2700000, 'anchorAt', json_extract(value_json, '$.nextDueAt')))`,
+    times: ["12:45", "13:30", "14:15"],
+  },
+  {
+    from: "v4 on its clock cadence, as the no-expiry change first stored it",
+    version: 4,
+    change: "value_json",
+    times: ["12:45", "13:00", "13:45"],
+  },
+])(
+  "goes on with a stored every-45-minutes loop: $from",
+  async ({ version, change, times }) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-24T12:10:00Z"));
+    const store = sqliteOwner();
+    let host = await openLoop({}, grantAll([loopExtension]), store);
+    await host.loop.call("startFixedInterval", {
+      prompt: "Check the kiln",
+      requestId: "installed",
+      expression: "0 */45 * * * *",
+      timeZone: "UTC",
+    });
+    await host.drain();
+    await host.close();
+    storeLoopAs(store, version, change);
+    host = await openLoop({}, grantAll([loopExtension]), store);
+    try {
+      expect(await host.loopRow()).toHaveProperty("expiresAt", null);
+      for (const time of times) {
+        const dueAt = (await host.loopRow()).nextDueAt;
+        if (dueAt === null) throw new Error("The loop has no next time");
+        expect(new Date(dueAt).toISOString().slice(11, 16)).toBe(time);
+        vi.setSystemTime(dueAt);
+        await host.drain();
+      }
+      expect(await host.userPrompts()).toBe(1 + times.length);
+    } finally {
+      await host.dispose();
+    }
+  },
+);
+
+it.each([
+  ["1h Check the kiln", "2026-12-24T13:00:00Z"],
+  ["Check the kiln", "2026-12-24T12:00:30Z"],
+])(
+  "goes on after a server restart ended its run (%s)",
+  async (text, nextDue) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-24T12:00:00Z"));
+    const store = sqliteOwner();
+    let host = await openLoop({}, grantAll([loopExtension]), store);
+    await host.loop.call("loop", {
+      action: "start",
+      text,
+      requestId: "restarted",
+    });
+    await host.close();
+    // A claim whose process disappeared, with its recoveries used up.
+    store.owner.sql.exec(
+      "UPDATE watchdog_jobs SET state = 'running', claim_token = 'gone', recovery_count = 2",
+    );
+    host = await openLoop({}, grantAll([loopExtension]), store);
+    try {
+      await host.drain();
+      expect(await host.loopRow()).toMatchObject({
+        state: "active",
+        nextDueAt: Date.parse(nextDue),
+      });
+      const before = await host.userPrompts();
+      vi.setSystemTime(new Date(nextDue));
+      await host.reconcile();
+      await host.reconcile();
+      expect(await host.userPrompts()).toBe(before + 1);
+    } finally {
+      await host.dispose();
+    }
+  },
+);

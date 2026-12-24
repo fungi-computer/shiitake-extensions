@@ -72,6 +72,10 @@ export const Subagent = Schema.Struct({
       questions: Questions,
     }),
   ),
+  /** Why the person's last answer to that question did not arrive. */
+  answerFailed: Schema.optionalKey(
+    Schema.String.check(Schema.isMaxLength(120)),
+  ),
 });
 /** Decoded footer row for a created Agent. */
 export type Subagent = typeof Subagent.Type;

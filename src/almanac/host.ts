@@ -55,6 +55,8 @@ const collections = {
       workId: Schema.NullOr(
         Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
       ),
+      /** The first occurrence may start this conversation: it did not exist yet. */
+      startsSession: Schema.optionalKey(Schema.Boolean),
     }),
     { key: (source) => source.scheduleId },
   ),
@@ -118,6 +120,14 @@ function create(
     yield* ctx.state.sources.put({
       scheduleId: schedule.id,
       workId: workId ?? null,
+      startsSession: yield* ctx.sessionPosition(schedule.sessionId).pipe(
+        Effect.as(false),
+        Effect.catch((error) =>
+          error.reason === "session_absent"
+            ? Effect.succeed(true)
+            : Effect.fail(error),
+        ),
+      ),
     });
     yield* ctx.timers.set(schedule.id, schedule.nextDueAt);
     return schedule;
@@ -193,6 +203,12 @@ function cancelSchedule(ctx: Context, scheduleId: string): Step<Schedule> {
     const next = cancelled(schedule);
     yield* ctx.state.schedules.put(next);
     yield* ctx.timers.cancel(schedule.id);
+    // An occurrence that has not started is taken back; a running one is not.
+    if (schedule.lastCommandId !== null)
+      yield* ctx.withdrawWork({
+        sessionId: schedule.sessionId,
+        workId: schedule.lastCommandId,
+      });
     return next;
   });
 }
@@ -255,11 +271,35 @@ function controlSchedule(
  * A refused admission is this schedule's own visible state: it records the
  * error and backs off; it never stops Almanac or delays other schedules.
  */
+/** Rows from before the flag: only one made outside a run may start its Session. */
+const mayStartSession = (
+  source: Option.Option<
+    Readonly<{ workId: string | null; startsSession?: boolean }>
+  >,
+) =>
+  Option.isSome(source) &&
+  (source.value.startsSession ?? source.value.workId === null);
+
 function fire(ctx: Context, id: string, now: number) {
   return Effect.gen(function* () {
     const found = yield* ctx.state.schedules.get(id);
     if (Option.isNone(found) || found.value.state !== "active") return;
     const schedule = found.value;
+    // An occurrence still waiting or running stands for this one too, so a
+    // slow schedule never collects a queue of paid runs.
+    if (
+      schedule.lastCommandId !== null &&
+      (yield* ctx.workUnsettled({
+        sessionId: schedule.sessionId,
+        workId: schedule.lastCommandId,
+      }))
+    ) {
+      const skipped = afterAdmitted(schedule, now);
+      yield* ctx.state.schedules.put(skipped);
+      if (skipped.state === "active")
+        yield* ctx.timers.set(schedule.id, skipped.nextDueAt);
+      return;
+    }
     const source = yield* ctx.state.sources.get(schedule.id);
     const priorWorkId =
       schedule.lastCommandId ?? Option.getOrNull(source)?.workId;
@@ -271,7 +311,9 @@ function fire(ctx: Context, id: string, now: number) {
           : [priorWorkId];
     let command: SendInputV0 = {
       sessionId: schedule.sessionId,
-      requireExistingSession: schedule.lastCommandId !== null,
+      // A conversation that is gone was deleted by a person and stays gone.
+      requireExistingSession:
+        schedule.lastCommandId !== null || !mayStartSession(source),
       when: "now",
       correlation: schedule.id,
       prompt: {
@@ -283,6 +325,16 @@ function fire(ctx: Context, id: string, now: number) {
     if (continued !== undefined)
       command = { ...command, continuesWorkIds: continued };
     const admitted = yield* Effect.result(ctx.send(command));
+    if (
+      Result.isFailure(admitted) &&
+      admitted.failure.reason === "session_absent"
+    ) {
+      yield* ctx.state.schedules.put({
+        ...cancelled(schedule),
+        lastError: "Its conversation was deleted.",
+      });
+      return;
+    }
     if (Result.isFailure(admitted) || admitted.success._tag === "NotReady") {
       const refused = afterRefused(
         schedule,
@@ -310,7 +362,7 @@ function fire(ctx: Context, id: string, now: number) {
 const moduleDescription =
   "Durable schedules that send you a prompt in this Session when due: schedule.create({prompt,when}), schedule.list({}), schedule.cancel({scheduleId}). " +
   "when is {kind:'once',at:ISO-8601 instant with offset} or {kind:'cron',expression,timeZone?}; a cron expression has five fields, so every morning at 8 is '0 8 * * *' and Mondays at 9:30 is '30 9 * * 1', evaluated in timeZone (IANA, default UTC; use the person's zone when you know it). " +
-  "Use a schedule for a daily, weekly or other cadence that must outlast a loop's 7 days, or for one future time. Schedules persist until cancelled; tell the person what you scheduled and its id so they can cancel it.";
+  "Use a schedule for a daily or weekly cadence, or for one future time. Schedules persist until cancelled; tell the person what you scheduled and its id so they can cancel it.";
 
 /** Run one tool transaction and keep the owner's own diagnostic. */
 function toolCall<A>(

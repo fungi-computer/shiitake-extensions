@@ -7,7 +7,6 @@ import { loopMenuPrompt, stopConfirmation } from "../src/loop/prompts.js";
 const loop = (overrides: Partial<Loop> = {}): Loop => ({
   loopId: "loop_1",
   origin: "human",
-  expiresAt: null,
   prompt: "Check the build and fix what broke",
   mode: "self_paced",
   cron: null,

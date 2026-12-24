@@ -3,13 +3,25 @@ import {
   type ClientContributionV1,
 } from "@fungi.computer/shiitake/client-entry";
 import type { RowV1 } from "@fungi.computer/gills";
-import { loopContract, type Loop } from "./contract.js";
+import {
+  loopContract,
+  loopIntervalWords,
+  loopWaitWords,
+  type Loop,
+} from "./contract.js";
 
 /** One footer line: the full prompt stays in the row's detail. */
 const summary = (text: string) => {
   const line = text.replace(/\s+/gu, " ").trim();
   return line.length <= 60 ? line : `${line.slice(0, 59)}…`;
 };
+/** How the loop is paced, in words. */
+const loopCadence = (loop: Loop) =>
+  loop.mode === "self_paced"
+    ? "self-paced"
+    : loop.interval !== undefined
+      ? loopIntervalWords(loop.interval.everyMs)
+      : `${loop.cron?.expression ?? "fixed"} ${loop.cron?.timeZone ?? ""}`;
 const tone = (loop: Loop): RowV1["tone"] =>
   loop.state === "failed"
     ? "error"
@@ -40,6 +52,42 @@ export default defineClientEntry(loopContract, {
       };
     const { loop } = view.value;
     const waiting = loop.state === "active" && loop.nextDueAt !== null;
+    const stop = {
+      id: "loop",
+      label: "stop loop",
+      input: { action: "stop-ask" },
+    };
+    // The line already holds a short prompt; only a shortened one is repeated.
+    const fullPrompt =
+      summary(loop.prompt) === loop.prompt ? [] : [loop.prompt];
+    if (loop.waitsForAnswer === true)
+      return {
+        chips: [],
+        // The line itself says how the loop goes on; its controls end the wait.
+        panel: [
+          {
+            id: "loop",
+            title: `${loopWaitWords} · ${summary(loop.prompt)}`,
+            detail: ["Type /loop stop to end it", ...fullPrompt]
+              .join("\n")
+              .slice(0, 1024),
+            tone: "attention",
+            actions: [
+              {
+                id: "loop",
+                label: "Go on now",
+                input: { action: "resume" },
+              },
+              { ...stop, label: "Stop loop" },
+            ],
+          },
+        ],
+        timeline: { cells: [], omitted: 0 },
+        waiting: {
+          summary: "Send a message to go on with the loop",
+          cancel: stop,
+        },
+      };
     return {
       chips:
         loop.state !== "active" && loop.state !== "paused"
@@ -58,7 +106,7 @@ export default defineClientEntry(loopContract, {
       panel: [
         {
           id: "loop",
-          title: `Loop · ${loop.state} · ${loop.mode === "self_paced" ? "self-paced" : `${loop.cron?.expression ?? "fixed"} ${loop.cron?.timeZone ?? ""}`}${loop.nextDueAt === null ? "" : ` · Next ${due(loop.nextDueAt)}`} · ${summary(loop.prompt)}`,
+          title: `Loop · ${loop.state} · ${loopCadence(loop)}${loop.nextDueAt === null ? "" : ` · Next ${due(loop.nextDueAt)}`} · ${summary(loop.prompt)}`,
           detail: [loop.reason, loop.prompt]
             .filter((part) => part !== null)
             .join("\n")
@@ -79,11 +127,7 @@ export default defineClientEntry(loopContract, {
       waiting: waiting
         ? {
             summary: `Waiting until ${due(loop.nextDueAt)}`,
-            cancel: {
-              id: "loop",
-              label: "stop loop",
-              input: { action: "stop-ask" },
-            },
+            cancel: stop,
           }
         : null,
     };

@@ -15,20 +15,30 @@ export const LoopCron = Schema.Struct({
   ),
 });
 
+/** One fixed interval, counted from the moment its loop started. */
+const LoopInterval = Schema.Struct({
+  /** Milliseconds between two occurrences. */
+  everyMs: Schema.Int.pipe(Schema.check(Schema.isGreaterThan(0))),
+  /** Epoch milliseconds the occurrences are counted from. */
+  anchorAt: Schema.Int,
+});
+
 /** One Session's loop as every client sees it. */
 export const Loop = Schema.Struct({
   /** Identity of the loop whose occurrences are being tracked. */
   loopId: Schema.String,
   /** Whether a person or the model started this loop. */
   origin: Schema.Literals(["human", "model"]),
-  /** Configured expiry timestamp, or null when absent. */
-  expiresAt: Schema.NullOr(Schema.Int),
+  /** Always null now: a loop runs until it is stopped. Earlier clients refuse a loop without it. */
+  expiresAt: Schema.optionalKey(Schema.NullOr(Schema.Int)),
   /** Original instruction repeated for every occurrence. */
   prompt: Prompt,
-  /** Whether the model or a fixed cron cadence schedules occurrences. */
+  /** Whether the model or a fixed cadence schedules occurrences. */
   mode: Schema.Literals(["self_paced", "fixed_interval"]),
-  /** Cadence of a fixed-interval loop; null when the model paces it. */
+  /** Clock cadence of a fixed loop; null when it has an interval or the model paces it. */
   cron: Schema.NullOr(LoopCron),
+  /** "Every N minutes or hours" of a fixed loop; absent for every other loop. */
+  interval: Schema.optionalKey(LoopInterval),
   /** Current loop lifecycle state. */
   state: Schema.Literals([
     "active",
@@ -49,6 +59,8 @@ export const Loop = Schema.Struct({
   consecutiveFailures: Schema.Int.pipe(
     Schema.check(Schema.isGreaterThanOrEqualTo(0)),
   ),
+  /** Paused only until the person's next message is answered. */
+  waitsForAnswer: Schema.optionalKey(Schema.Literal(true)),
 });
 /** One Session's loop. */
 export type Loop = Schema.Schema.Type<typeof Loop>;

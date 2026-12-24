@@ -124,7 +124,7 @@ it("reopens pre-origin Goal/Loop/Plan records without rewriting their bytes", as
         .toArray(),
     ).toEqual([
       { extension_id: "botanical-session-goal", state_version: 8 },
-      { extension_id: "botanical-session-loop", state_version: 3 },
+      { extension_id: "botanical-session-loop", state_version: 4 },
       { extension_id: "botanical-session-plan", state_version: 2 },
     ]);
   } finally {
@@ -191,7 +191,7 @@ it("reopens Question v1 while leaving the retired installed Ask ledger untouched
     ).toEqual([
       { extension_id: "botanical-session-ask", state_version: 1 },
       { extension_id: "botanical-session-goal", state_version: 8 },
-      { extension_id: "botanical-session-loop", state_version: 3 },
+      { extension_id: "botanical-session-loop", state_version: 4 },
       { extension_id: "botanical-session-plan", state_version: 2 },
       { extension_id: "botanical-session-question", state_version: 1 },
     ]);

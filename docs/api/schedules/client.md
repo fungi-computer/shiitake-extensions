@@ -43,7 +43,6 @@ function readAgentSchedulePage(
         schedule: {
           loopId: string;
           origin: "human" | "model";
-          expiresAt: number | null;
           prompt: string;
           mode: "self_paced" | "fixed_interval";
           cron: {
@@ -52,10 +51,11 @@ function readAgentSchedulePage(
           } | null;
           state: "cancelled" | "active" | "paused" | "finished" | "failed";
           commandId: string;
-          reason: string | null;
           nextDueAt: number | null;
           lastError: string | null;
           consecutiveFailures: number;
+          expiresAt: number | null;
+          reason: string | null;
           sessionId: string;
         };
       }
@@ -93,14 +93,14 @@ The caller owns Agent, home and resource authorization and the owner's lifetime.
 `"paused"` \| `"finished"`; `lastCommandId`: `string` \| `null`; `lastError`:
 `string` \| `null`; `attempt`: `number`; \}; \} \| \{ `agentId`: `string`;
 `kind`: `"loop"`; `schedule`: \{ `loopId`: `string`; `origin`: `"human"` \|
-`"model"`; `expiresAt`: `number` \| `null`; `prompt`: `string`; `mode`:
-`"self_paced"` \| `"fixed_interval"`; `cron`: \| \{ `expression`: `string`;
-`timeZone`: `string`; \} \| `null`; `state`: `"cancelled"` \| `"active"` \|
-`"paused"` \| `"finished"` \| `"failed"`; `commandId`: `string`; `reason`:
-`string` \| `null`; `nextDueAt`: `number` \| `null`; `lastError`: `string` \|
-`null`; `consecutiveFailures`: `number`; `sessionId`: `string`; \}; \})[];
-`next`: \| \{ `agentId`: `string`; `kind`: `"loop"` \| `"almanac"`; `after?`:
-`string`; \} \| `null`; \}\>
+`"model"`; `prompt`: `string`; `mode`: `"self_paced"` \| `"fixed_interval"`;
+`cron`: \| \{ `expression`: `string`; `timeZone`: `string`; \} \| `null`;
+`state`: `"cancelled"` \| `"active"` \| `"paused"` \| `"finished"` \|
+`"failed"`; `commandId`: `string`; `nextDueAt`: `number` \| `null`; `lastError`:
+`string` \| `null`; `consecutiveFailures`: `number`; `expiresAt`: `number` \|
+`null`; `reason`: `string` \| `null`; `sessionId`: `string`; \}; \})[]; `next`:
+\| \{ `agentId`: `string`; `kind`: `"loop"` \| `"almanac"`; `after?`: `string`;
+\} \| `null`; \}\>
 
 ---
 
@@ -136,7 +136,6 @@ function controlAgentScheduleWithContent(
       schedule: {
         loopId: string;
         origin: "human" | "model";
-        expiresAt: number | null;
         prompt: string;
         mode: "self_paced" | "fixed_interval";
         cron: {
@@ -145,10 +144,11 @@ function controlAgentScheduleWithContent(
         } | null;
         state: "cancelled" | "active" | "paused" | "finished" | "failed";
         commandId: string;
-        reason: string | null;
         nextDueAt: number | null;
         lastError: string | null;
         consecutiveFailures: number;
+        expiresAt: number | null;
+        reason: string | null;
         sessionId: string;
       };
     }
@@ -175,13 +175,13 @@ must already be admitted for target.agentId; this helper grants no authority.
 `"cancelled"` \| `"active"` \| `"paused"` \| `"finished"`; `lastCommandId`:
 `string` \| `null`; `lastError`: `string` \| `null`; `attempt`: `number`; \}; \}
 \| \{ `agentId`: `string`; `kind`: `"loop"`; `schedule`: \{ `loopId`: `string`;
-`origin`: `"human"` \| `"model"`; `expiresAt`: `number` \| `null`; `prompt`:
-`string`; `mode`: `"self_paced"` \| `"fixed_interval"`; `cron`: \| \{
-`expression`: `string`; `timeZone`: `string`; \} \| `null`; `state`:
-`"cancelled"` \| `"active"` \| `"paused"` \| `"finished"` \| `"failed"`;
-`commandId`: `string`; `reason`: `string` \| `null`; `nextDueAt`: `number` \|
-`null`; `lastError`: `string` \| `null`; `consecutiveFailures`: `number`;
-`sessionId`: `string`; \}; \}\>
+`origin`: `"human"` \| `"model"`; `prompt`: `string`; `mode`: `"self_paced"` \|
+`"fixed_interval"`; `cron`: \| \{ `expression`: `string`; `timeZone`: `string`;
+\} \| `null`; `state`: `"cancelled"` \| `"active"` \| `"paused"` \| `"finished"`
+\| `"failed"`; `commandId`: `string`; `nextDueAt`: `number` \| `null`;
+`lastError`: `string` \| `null`; `consecutiveFailures`: `number`; `expiresAt`:
+`number` \| `null`; `reason`: `string` \| `null`; `sessionId`: `string`; \};
+\}\>
 
 ---
 

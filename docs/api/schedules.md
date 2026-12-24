@@ -124,7 +124,6 @@ const agentScheduleRowSchema: Union<
       schedule: Struct<{
         loopId: String;
         origin: Literals<readonly ["human", "model"]>;
-        expiresAt: NullOr<Int>;
         prompt: String;
         mode: Literals<readonly ["self_paced", "fixed_interval"]>;
         cron: NullOr<
@@ -137,10 +136,11 @@ const agentScheduleRowSchema: Union<
           readonly ["active", "paused", "finished", "failed", "cancelled"]
         >;
         commandId: String;
-        reason: NullOr<String>;
         nextDueAt: NullOr<Int>;
         lastError: NullOr<String>;
         consecutiveFailures: Int;
+        expiresAt: NullOr<Int>;
+        reason: NullOr<String>;
         sessionId: String;
       }>;
     }>,
@@ -210,16 +210,16 @@ const agentSchedulePageSchema: Struct<{
      schedule: Struct<{
         loopId: String;
         origin: Literals<readonly [..., ...]>;
-        expiresAt: NullOr<Int>;
         prompt: String;
         mode: Literals<readonly [..., ...]>;
         cron: NullOr<Struct<...>>;
         state: Literals<readonly [..., ..., ..., ..., ...]>;
         commandId: String;
-        reason: NullOr<String>;
         nextDueAt: NullOr<Int>;
         lastError: NullOr<String>;
         consecutiveFailures: Int;
+        expiresAt: NullOr<Int>;
+        reason: NullOr<String>;
         sessionId: String;
      }>;
   }>]>>;

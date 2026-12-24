@@ -1,5 +1,34 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.17.92
+
+### Patch Changes
+
+- Changes since 0.17.91:
+
+  - fix(loop): let an Agent's own loop tools return the loop again
+  - fix(loop): keep the chat's loop readable for released clients
+  - fix(loop): list loops in the shape installed Apps read
+  - fix(loop): name /loop stop beside a waiting loop
+  - fix(loop): say how a waiting loop goes on beside its stop control
+  - fix(loop): keep a loop when a person stops its run or writes to it
+  - fix(models): list claude opus 5.6 and sonnet 5.6
+  - fix(loop): repair the checks the loop and sub-agent changes left red
+  - fix(loop): keep loops running until they are stopped
+  - fix(subagents): say on the row when an answer did not reach the sub-agent
+  - fix(subagents): count failed and waiting sub-agents in the collapsed line
+  - fix(loop): run at even times, one tick at a time, and go on after a restart
+  - fix(almanac): end a schedule with its deleted conversation
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/knapsack@0.6.6
+  - @fungi.computer/mycelium@0.6.37
+  - @fungi.computer/session-wire@0.0.85
+  - @fungi.computer/shiitake@0.29.0
+
 ## 0.17.91
 
 ### Patch Changes

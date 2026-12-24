@@ -748,6 +748,38 @@ it("/agents with nothing to list changes nothing and says so", async () => {
   await settle(parent, "empty", { expanded: false });
 });
 
+it("a failed sub-agent is counted as one in the collapsed footer", () => {
+  const contribution = subagentsClient.contribute?.({
+    status: "running",
+    revision: "1",
+    value: {
+      agents: [
+        {
+          agentId: "agent-broken",
+          name: "Broken",
+          sessionId: "work",
+          state: "failed",
+        },
+      ],
+      more: 0,
+      uncounted: 0,
+      counts: {
+        working: 0,
+        waiting_on_agent: 0,
+        needs_you: 0,
+        idle: 0,
+        failed: 1,
+        unavailable: 0,
+      },
+      escalated: 0,
+      waitingOn: [],
+      escalatedBy: [],
+      expanded: false,
+    },
+  });
+  expect(contribution?.panel[0]?.title).toBe("1 sub-agent · 1 failed");
+});
+
 it("a collapsed footer still says a sub-agent needs you, and marks the summary as needing attention", async () => {
   const approving = await child(grantAll([approvalExtension]));
   await send(approving, "write");
@@ -859,7 +891,7 @@ it("a routed child reads waiting on its parent, calm, and counts apart from need
     {
       id: "summary",
       actions: [{ id: "agents", label: "Show agents", input: {} }],
-      title: "1 sub-agent · 1 waiting on Shiitake · 1 needs you",
+      title: "2 sub-agents · 1 waiting on Shiitake · 1 needs you",
       tone: "attention",
     },
   ]);
@@ -898,7 +930,7 @@ it("a summary with only routed children is not amber", async () => {
     {
       id: "summary",
       actions: [{ id: "agents", label: "Show agents", input: {} }],
-      title: "0 sub-agents · 1 waiting on Shiitake",
+      title: "1 sub-agent · 1 waiting on Shiitake",
       tone: "muted",
     },
   ]);
@@ -1097,4 +1129,72 @@ it("answers an escalated child's question from the parent's footer through the c
     },
     { timeout: 5_000, interval: 10 },
   );
+});
+
+it("says on the child's row that an answer was not sent, and takes it again", async () => {
+  const asked = await questionHost();
+  closers.push(asked.host);
+  await asked.park();
+  const access = childAccess(asked.host);
+  let refused = true;
+  const parent = await parentWith(
+    {
+      parent: [
+        { agentId: "agent-asked", name: "Asked", sessionId: "questions" },
+      ],
+    },
+    {
+      "agent-asked": {
+        ...access,
+        session: (sessionId) => {
+          const session = access.session(sessionId);
+          return {
+            ...session,
+            extension: (id) => {
+              if (refused) throw new Error("The child is restarting");
+              return session.extension(id);
+            },
+          };
+        },
+      },
+    },
+  );
+  await settle(parent, "parent", {
+    agents: [expect.objectContaining({ state: "needs_you" })],
+  });
+  const footer = parent.session("parent").extension(subagentsContract.id);
+  await footer.call("agents", {});
+  const row = async () =>
+    Schema.decodeUnknownSync(clientContributionSchemaV1)(
+      subagentsClient.contribute?.(
+        (await parent.session("parent").read()).extensions[
+          subagentsContract.id
+        ],
+      ),
+    ).panel[0];
+  const answer = async () => {
+    const input = (await row())?.actions?.[0]?.input;
+    if (input === undefined) throw new Error("Expected an Answer action");
+    const step = Schema.decodeUnknownSync(CatalogStep)(
+      await footer.call("answerChild", input),
+    );
+    if (step.type !== "prompt") throw new Error("Expected the question");
+    await footer.call("answerChild", {
+      ...step.next.arguments,
+      [step.next.answer]: { selected: ["SQLite"] },
+    });
+  };
+  await answer();
+  await vi.waitFor(async () => {
+    expect((await row())?.detail).toBe(
+      "Your answer was not sent: The child is restarting. Which store should hold the notes?",
+    );
+  });
+  refused = false;
+  await answer();
+  await vi.waitFor(async () => {
+    const snapshot = await asked.host.session("questions").read();
+    expect(snapshot.pending.prompts[0]?.text).toContain("SQLite");
+  });
+  expect((await row())?.detail ?? "").not.toContain("not sent");
 });

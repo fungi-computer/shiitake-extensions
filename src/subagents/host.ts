@@ -219,6 +219,12 @@ async function status(
 /** The rows a refresh reads; whether they are listed is the person's choice. */
 type Rows = Omit<SubagentsProjection, "expanded">;
 
+/** The cause in the child's own words, short enough for its row. */
+const answerFailure = (cause: unknown): string => {
+  const said = cause instanceof Error ? cause.message.trim() : "";
+  return (said === "" ? "the sub-agent did not respond" : said).slice(0, 120);
+};
+
 type Entry = {
   value: Rows | undefined;
   /** Collapsed initially; `/agents` toggles whether the footer lists rows. */
@@ -226,6 +232,8 @@ type Entry = {
   refreshedAt: number;
   readAt: number;
   refreshing: boolean;
+  /** Why a child's last answer did not arrive, by the Ask it was for. */
+  unsentAnswers: Map<string, string>;
   timer: ReturnType<typeof setTimeout> | undefined;
 };
 
@@ -378,6 +386,7 @@ function createRoster(
           refreshedAt: Number.NEGATIVE_INFINITY,
           readAt: now,
           refreshing: false,
+          unsentAnswers: new Map(),
           timer: undefined,
         };
         entries.set(sessionId, entry);
@@ -396,7 +405,17 @@ function createRoster(
       else schedule(sessionId, entry);
       return entry.value === undefined
         ? undefined
-        : { ...entry.value, expanded: entry.expanded };
+        : {
+            ...entry.value,
+            agents: entry.value.agents.map((agent) => {
+              const answerFailed =
+                agent.ask && entry.unsentAnswers.get(agent.ask.askId);
+              return answerFailed === undefined
+                ? agent
+                : { ...agent, answerFailed };
+            }),
+            expanded: entry.expanded,
+          };
     },
     /** The last read of one child of this conversation, if it is listed. */
     child(
@@ -414,7 +433,8 @@ function createRoster(
     /**
      * Hand a person's completed answer to the child's own question owner. The
      * command that asked returns first, so the answer is sent outside it; a
-     * failure is logged and the row stays, so the person can answer again.
+     * failure is logged, the row stays and names it, and the person can answer
+     * again.
      */
     submit(
       sessionId: string,
@@ -426,6 +446,8 @@ function createRoster(
         answers: Answers;
       }>,
     ) {
+      const unsent = entries.get(sessionId)?.unsentAnswers;
+      unsent?.delete(target.askId);
       void (async () => {
         const opened = await source.open(target.agentId, lifetime.signal);
         try {
@@ -445,6 +467,8 @@ function createRoster(
           await refresh(sessionId, entry);
       })().catch((cause: unknown) => {
         Effect.runFork(Effect.logError("subagents.answer", cause));
+        unsent?.set(target.askId, answerFailure(cause));
+        return publish(sessionId);
       });
     },
     close() {

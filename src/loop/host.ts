@@ -16,7 +16,9 @@ import {
   type RosteredExtensionV0,
   type SettledRunV0,
   type SendInputV0,
+  type StoredRecordV0,
 } from "@fungi.computer/shiitake/extensions";
+import { JsonValueSchema } from "@fungi.computer/session-wire/json-value";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -35,18 +37,22 @@ import {
 } from "../internal/catalog.js";
 
 import { nextOccurrence } from "../internal/cron.js";
-import { Loop, LoopCommandInput, loopContract } from "./contract.js";
+import {
+  Loop,
+  LoopCommandInput,
+  loopContract,
+  loopWaitWords,
+} from "./contract.js";
 import { loopMenuPrompt, stopConfirmation } from "./prompts.js";
 
 /** The rules the model follows; the describe page and a live loop's prompt share them. */
 const rules =
-  "You may start loops yourself; one live loop per Session. Failed loop ticks retry with backoff; loop.get shows consecutiveFailures, lastError, and nextDueAt. schedule_next is allowed only in the active self-paced loop's own run, clamped to 60–3600 seconds. Omitting it ends that loop. stop works in any Session run. Human pause/resume/stop and Esc remain user controls. A fixed every-N cadence ends after 7 days; for a daily or weekly cadence, or anything longer, use schedule.create (forage.describe({path:'schedule'})) instead, and otherwise tell the person when you start one.";
+  "You may start loops yourself; one live loop per Session. Failed loop ticks retry with backoff; loop.get shows consecutiveFailures, lastError, and nextDueAt. schedule_next is allowed only in the active self-paced loop's own run, clamped to 60–3600 seconds. Omitting it ends that loop. When a person writes to you or stops the run, the loop goes on after your answer, and the answering run may call schedule_next to choose when. stop works in any Session run. Human pause/resume/stop remain user controls. A loop runs until it is stopped. Tell the person when you start one. For a daily or weekly cadence, use schedule.create (forage.describe({path:'schedule'})) instead.";
 
 /** Hashed prose and policy: every constant loop reads comes from here. */
 const config = {
   minDelaySeconds: 60,
   maxDelaySeconds: 3_600,
-  fixedLifetimeMs: 7 * 24 * 60 * 60 * 1_000,
   promptLimit: 1_024,
   idle: "Recurring or scheduled work? forage.describe({path:'loop'}) first.",
   guide:
@@ -77,6 +83,10 @@ const LoopRow = Schema.Struct({
     Schema.check(Schema.isGreaterThanOrEqualTo(0)),
     Schema.withDecodingDefaultKey(Effect.succeed(0)),
   ),
+  /** Paused only until the person's next message is answered. */
+  waitsForAnswer: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(false)),
+  ),
 });
 type LoopRow = Schema.Schema.Type<typeof LoopRow>;
 
@@ -98,11 +108,35 @@ function conflict(message: string): ExtensionCommandError {
   return new ExtensionCommandError({ reason: "conflict", message });
 }
 
+/** When a loop runs again by itself; a self-paced loop has none. */
+type Cadence =
+  | Readonly<{ cron: NonNullable<Loop["cron"]> }>
+  | Readonly<{ everyMs: number }>
+  | null;
+
+/**
+ * The next moment of a fixed loop strictly after `now`, or null when the model
+ * paces it. Moments missed while down, paused or busy are skipped.
+ */
+function nextMoment(
+  loop: Pick<Loop, "cron" | "interval">,
+  now: number,
+): Effect.Effect<number | null, ExtensionCommandError> {
+  if (loop.interval !== undefined) {
+    const { everyMs, anchorAt } = loop.interval;
+    const passed = Math.floor((now - anchorAt) / everyMs);
+    return Effect.succeed(anchorAt + (passed + 1) * everyMs);
+  }
+  return loop.cron === null
+    ? Effect.succeed(null)
+    : nextOccurrence(loop.cron, now);
+}
+
 function projected(row: LoopRow): Loop {
-  return {
+  const loop: Loop = {
     loopId: row.loopId,
     origin: row.origin,
-    expiresAt: row.expiresAt,
+    expiresAt: null,
     prompt: row.prompt,
     mode: row.mode,
     cron: row.cron,
@@ -113,6 +147,10 @@ function projected(row: LoopRow): Loop {
     lastError: row.lastError,
     consecutiveFailures: row.consecutiveFailures,
   };
+  if (row.interval !== undefined)
+    Object.assign(loop, { interval: row.interval });
+  if (row.waitsForAnswer) Object.assign(loop, { waitsForAnswer: true });
+  return loop;
 }
 
 function commitLoop(ctx: Context, row: LoopRow) {
@@ -163,7 +201,7 @@ function start(
   ctx: Context,
   sessionId: string,
   input: Readonly<{ prompt: string; requestId: string; workId?: string }>,
-  cron: LoopRow["cron"],
+  cadence: Cadence,
   origin: Loop["origin"] = "human",
 ) {
   return Effect.gen(function* () {
@@ -188,17 +226,19 @@ function start(
     const admitted = yield* admitStart(ctx, sessionId, loopId, input);
     if (admitted._tag !== "Accepted")
       return yield* Effect.fail(conflict("Loop start was not admitted"));
+    const now = yield* Clock.currentTimeMillis;
+    const interval =
+      cadence !== null && "everyMs" in cadence
+        ? { interval: { everyMs: cadence.everyMs, anchorAt: now } }
+        : {};
     const row: LoopRow = {
+      ...interval,
       sessionId,
       loopId,
       origin,
-      expiresAt:
-        cron === null
-          ? null
-          : (yield* Clock.currentTimeMillis) + ctx.config.fixedLifetimeMs,
       prompt: input.prompt,
-      mode: cron === null ? "self_paced" : "fixed_interval",
-      cron,
+      mode: cadence === null ? "self_paced" : "fixed_interval",
+      cron: cadence !== null && "cron" in cadence ? cadence.cron : null,
       state: "active",
       commandId: admitted.commandId,
       reason: null,
@@ -207,15 +247,10 @@ function start(
       startRequestId: input.requestId,
       requested: null,
       consecutiveFailures: 0,
+      waitsForAnswer: false,
     };
-    const stored =
-      cron === null
-        ? row
-        : yield* arm(
-            ctx,
-            row,
-            yield* nextOccurrence(cron, yield* Clock.currentTimeMillis),
-          );
+    const first = yield* nextMoment(row, now);
+    const stored = first === null ? row : yield* arm(ctx, row, first);
     yield* commitLoop(ctx, stored);
     yield* ctx.observe(sessionId);
     return {
@@ -248,20 +283,91 @@ function resumeAt(loop: LoopRow, now: number) {
     return Effect.succeed(
       loop.nextDueAt === null ? null : Math.max(now, loop.nextDueAt),
     );
-  return loop.cron === null
-    ? Effect.succeed(loop.nextDueAt)
-    : nextOccurrence(loop.cron, now);
+  return nextMoment(loop, now).pipe(
+    Effect.map((next) => next ?? (loop.waitsForAnswer ? now : loop.nextDueAt)),
+  );
 }
 
-/** Apply one settled run to its Session's loop, if the run was the loop's. */
+function interruptedRun(run: SettledRunV0): boolean {
+  return run.outcome === "interrupted" || run.outcome === "outcome_unknown";
+}
+
+/** Hold the loop for the person; only their answered message or a resume ends it. */
+function waitForAnswer(ctx: Context, loop: LoopRow) {
+  return Effect.gen(function* () {
+    yield* ctx.timers.cancel(loop.sessionId);
+    yield* commitLoop(ctx, {
+      ...loop,
+      state: "paused",
+      waitsForAnswer: true,
+      requested: null,
+      reason: null,
+      nextDueAt: null,
+      lastError: null,
+      consecutiveFailures: 0,
+    });
+    yield* ctx.observe(loop.sessionId);
+  });
+}
+
+/** Go on: when `run` asked, at the loop's own next moment, or else now. */
+function goOn(ctx: Context, loop: LoopRow, run: SettledRunV0) {
+  return Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const requested =
+      loop.requested?.workId === run.workId ? loop.requested : null;
+    const active: LoopRow = {
+      ...loop,
+      state: "active",
+      waitsForAnswer: false,
+      requested: null,
+      reason: requested?.reason ?? null,
+      lastError: null,
+      consecutiveFailures: 0,
+    };
+    const next = yield* Effect.result(nextMoment(loop, now));
+    if (Result.isFailure(next))
+      yield* commitLoop(ctx, {
+        ...active,
+        state: "failed",
+        nextDueAt: null,
+        lastError: next.failure.message,
+      });
+    else
+      yield* arm(
+        ctx,
+        active,
+        requested === null
+          ? (next.success ?? now)
+          : now + requested.delaySeconds * 1_000,
+      );
+    yield* ctx.observe(loop.sessionId);
+  });
+}
+
+/** Apply one settled run to its Session's loop. */
 function settle(ctx: Context, run: SettledRunV0) {
   return Effect.gen(function* () {
     const found = yield* ctx.state.loops.get(run.sessionId);
     if (Option.isNone(found)) return;
     const loop = found.value;
     if (loop.state !== "active" && loop.state !== "paused") return;
-    if (run.workId !== loop.commandId) return;
-    if (run.outcome === "failed") {
+    if (run.workId !== loop.commandId) {
+      if (!loop.waitsForAnswer || run.outcome === "cancelled") return;
+      if ((yield* ctx.personInput(run)).joined) yield* goOn(ctx, loop, run);
+      return;
+    }
+    // Our restart ended the run, not the person. A fixed loop goes on at its
+    // next moment, already armed, so no moment is paid for twice.
+    if (interruptedRun(run) && loop.mode === "fixed_interval") {
+      yield* commitLoop(ctx, {
+        ...loop,
+        lastError:
+          "The last run was interrupted. The loop goes on at its next time.",
+      });
+      return yield* ctx.observe(loop.sessionId);
+    }
+    if (run.outcome === "failed" || interruptedRun(run)) {
       const consecutiveFailures = Math.min(
         Number.MAX_SAFE_INTEGER,
         loop.consecutiveFailures + 1,
@@ -276,7 +382,7 @@ function settle(ctx: Context, run: SettledRunV0) {
         requested: null,
         reason: null,
         nextDueAt: dueAt,
-        lastError: "Loop work ended with outcome failed.",
+        lastError: `Loop work ended with outcome ${run.outcome}.`,
         consecutiveFailures,
       };
       if (loop.state === "paused") yield* commitLoop(ctx, retry);
@@ -293,11 +399,13 @@ function settle(ctx: Context, run: SettledRunV0) {
       });
       return yield* ctx.observe(loop.sessionId);
     }
+    // A person stopped this run, not the loop: `/loop stop` ends a loop.
+    if (run.outcome === "cancelled") return yield* waitForAnswer(ctx, loop);
     if (run.outcome !== "completed" || run.terminal !== "completed") {
       yield* ctx.timers.cancel(loop.sessionId);
       yield* commitLoop(ctx, {
         ...loop,
-        state: run.outcome === "cancelled" ? "cancelled" : "failed",
+        state: "failed",
         requested: null,
         reason: null,
         nextDueAt: null,
@@ -321,8 +429,14 @@ function settle(ctx: Context, run: SettledRunV0) {
       }
       return;
     }
-    // Omitting schedule_next during the run ends a self-paced loop.
+    // Omitting schedule_next during the run ends a self-paced loop, unless a
+    // person's message is what the run turned to.
     if (loop.requested?.workId !== run.workId) {
+      const person = yield* ctx.personInput(run);
+      if (loop.state === "active" && person.waiting)
+        return yield* waitForAnswer(ctx, loop);
+      if (loop.state === "active" && person.joined)
+        return yield* goOn(ctx, loop, run);
       yield* commitLoop(ctx, {
         ...loop,
         state: "finished",
@@ -359,16 +473,19 @@ function fire(ctx: Context, sessionId: string, dueAt: number, now: number) {
     if (Option.isNone(found) || found.value.state !== "active") return;
     const loop = found.value;
     if (loop.nextDueAt !== dueAt) return;
-    if (loop.expiresAt !== null && now >= loop.expiresAt) {
-      yield* commitLoop(ctx, {
-        ...loop,
-        state: "finished",
-        nextDueAt: null,
-        reason:
-          "fixed interval expired after 7 days; start a new loop to continue",
-        requested: null,
-      });
-      return yield* ctx.observe(sessionId);
+    // A tick still waiting or running stands for this moment too: a slow loop
+    // skips moments, it never collects a queue of paid runs.
+    if (
+      yield* ctx.workUnsettled({
+        sessionId,
+        workId: loop.commandId,
+      })
+    ) {
+      const later = yield* Effect.result(nextMoment(loop, now));
+      if (Result.isSuccess(later) && later.success !== null) {
+        yield* arm(ctx, loop, later.success);
+        return yield* ctx.observe(sessionId);
+      }
     }
     const admitted = yield* Effect.result(
       ctx.send({
@@ -412,17 +529,15 @@ function fire(ctx: Context, sessionId: string, dueAt: number, now: number) {
       nextDueAt: null,
       lastError: null,
     };
-    if (loop.cron === null) yield* commitLoop(ctx, next);
-    else {
-      const upcoming = yield* Effect.result(nextOccurrence(loop.cron, now));
-      if (Result.isFailure(upcoming))
-        yield* commitLoop(ctx, {
-          ...next,
-          state: "failed",
-          lastError: upcoming.failure.message,
-        });
-      else yield* arm(ctx, next, upcoming.success);
-    }
+    const upcoming = yield* Effect.result(nextMoment(loop, now));
+    if (Result.isFailure(upcoming))
+      yield* commitLoop(ctx, {
+        ...next,
+        state: "failed",
+        lastError: upcoming.failure.message,
+      });
+    else if (upcoming.success === null) yield* commitLoop(ctx, next);
+    else yield* arm(ctx, next, upcoming.success);
     yield* ctx.observe(sessionId);
   });
 }
@@ -467,18 +582,22 @@ const scheduleNextInput = z.strictObject({
 const toolLoop = z.strictObject({
   loopId: z.string(),
   origin: z.enum(["human", "model"]),
-  expiresAt: z.number().nullable(),
+  expiresAt: z.null(),
   prompt: z.string(),
   mode: z.enum(["self_paced", "fixed_interval"]),
   cron: z
     .strictObject({ expression: z.string(), timeZone: z.string() })
     .nullable(),
+  interval: z
+    .strictObject({ everyMs: z.number().int(), anchorAt: z.number().int() })
+    .exactOptional(),
   state: z.enum(["active", "paused", "finished", "failed", "cancelled"]),
   commandId: z.string(),
   reason: z.string().nullable(),
   nextDueAt: z.number().nullable(),
   lastError: z.string().nullable(),
   consecutiveFailures: z.number().int().nonnegative(),
+  waitsForAnswer: z.literal(true).exactOptional(),
 });
 
 /** The self-paced `schedule_next` tool for exactly the loop's current run. */
@@ -514,7 +633,7 @@ function loopModule(
       start: Mycelium.operation({
         replay: "unsafe",
         description:
-          "Start a Session loop, including autonomously. One live loop per Session; the first prompt runs after the current run. A fixed every-N cadence ends after 7 days; use schedule.create for longer ones.",
+          "Start a Session loop, including autonomously. One live loop per Session; the first prompt runs after the current run. It runs until stopped; use schedule.create for daily or weekly cadences.",
         input: z.strictObject({
           prompt: z
             .string()
@@ -539,21 +658,20 @@ function loopModule(
             "start",
             Effect.gen(function* () {
               const requestId = yield* freshRequestId;
-              const cron =
+              const every =
                 cadence.kind === "self_paced"
                   ? null
                   : {
-                      expression:
+                      everyMs:
                         "minutes" in cadence
-                          ? "0 */" + String(cadence.minutes) + " * * * *"
-                          : "0 0 */" + String(cadence.hours) + " * * *",
-                      timeZone: "UTC",
+                          ? cadence.minutes * 60_000
+                          : cadence.hours * 3_600_000,
                     };
               const result = yield* start(
                 ctx,
                 sessionId,
                 { prompt, requestId, workId },
-                cron,
+                every,
                 "model",
               );
               return result.loop;
@@ -594,11 +712,14 @@ function loopModule(
                 return yield* Effect.fail(
                   conflict("loop is failed; start a new one with loop.start"),
                 );
-              if (
-                found.value.state !== "active" ||
-                found.value.mode !== "self_paced" ||
-                found.value.commandId !== workId
-              )
+              // The loop's own run, or the one answering the person it waits for.
+              const mayPace =
+                found.value.state === "active"
+                  ? found.value.commandId === workId
+                  : found.value.state === "paused" &&
+                    found.value.waitsForAnswer &&
+                    (yield* ctx.personInput({ sessionId, workId })).joined;
+              if (!mayPace || found.value.mode !== "self_paced")
                 return yield* Effect.fail(
                   conflict(
                     "schedule_next only works inside this loop's own tick run",
@@ -628,9 +749,15 @@ function loopModule(
 function pauseLoop(ctx: Context, sessionId: string) {
   return Effect.gen(function* () {
     const loop = yield* requireLoop(ctx, sessionId);
-    if (loop.state !== "active")
+    if (loop.state !== "active" && !loop.waitsForAnswer)
       return yield* Effect.fail(conflict("Session loop is not active"));
-    const paused: LoopRow = { ...loop, state: "paused" };
+    const paused: LoopRow = loop.waitsForAnswer
+      ? {
+          ...loop,
+          waitsForAnswer: false,
+          nextDueAt: yield* Clock.currentTimeMillis,
+        }
+      : { ...loop, state: "paused" };
     yield* commitLoop(ctx, paused);
     yield* ctx.timers.cancel(sessionId);
     yield* ctx.observe(sessionId);
@@ -645,7 +772,11 @@ function resumeLoop(ctx: Context, sessionId: string) {
       return yield* Effect.fail(conflict("Session loop is not paused"));
     const now = yield* Clock.currentTimeMillis;
     const due = yield* resumeAt(loop, now);
-    const active: LoopRow = { ...loop, state: "active" };
+    const active: LoopRow = {
+      ...loop,
+      state: "active",
+      waitsForAnswer: false,
+    };
     const resumed = due === null ? active : yield* arm(ctx, active, due);
     yield* commitLoop(ctx, resumed);
     yield* ctx.observe(sessionId);
@@ -661,6 +792,7 @@ function stopLoop(ctx: Context, sessionId: string, reason?: string) {
     const stopped: LoopRow = {
       ...loop,
       state: reason === undefined ? "cancelled" : "finished",
+      waitsForAnswer: false,
       requested: null,
       reason: reason ?? "cancelled by user",
       lastError: null,
@@ -668,6 +800,8 @@ function stopLoop(ctx: Context, sessionId: string, reason?: string) {
     };
     yield* commitLoop(ctx, stopped);
     yield* ctx.timers.cancel(sessionId);
+    // A tick that has not started is taken back; a running one keeps its turn.
+    yield* ctx.withdrawWork({ sessionId, workId: loop.commandId });
     yield* ctx.observe(sessionId);
     return projected(stopped);
   });
@@ -692,17 +826,17 @@ function controlIdentifiedLoop(
   );
 }
 
-function cronForInterval(value: number, unit: string): string | undefined {
+function everyFromText(value: number, unit: string): number | undefined {
   if (unit === "m" || unit === "min")
-    return value > 59 ? undefined : `0 */${String(value)} * * * *`;
-  return value > 23 ? undefined : `0 0 */${String(value)} * * *`;
+    return value > 59 ? undefined : value * 60_000;
+  return value > 23 ? undefined : value * 3_600_000;
 }
 
 function invalid(message: string): ExtensionCommandError {
   return new ExtensionCommandError({ reason: "invalid", message });
 }
 
-/** `<prompt>` paces itself; `<N>m|h <prompt>` runs on a fixed UTC interval. */
+/** `<prompt>` paces itself; `<N>m|h <prompt>` runs every N minutes or hours. */
 function startFromText(
   ctx: Context,
   sessionId: string,
@@ -722,25 +856,24 @@ function startFromText(
         null,
       );
     }
-    const expression = cronForInterval(Number(interval[1]), interval[2] ?? "m");
-    if (expression === undefined)
+    const everyMs = everyFromText(Number(interval[1]), interval[2] ?? "m");
+    if (everyMs === undefined)
       return yield* Effect.fail(
-        invalid(
-          "Cron loop intervals support 1 to 59 minutes or 1 to 23 hours.",
-        ),
+        invalid("Loop intervals support 1 to 59 minutes or 1 to 23 hours."),
       );
     return yield* start(
       ctx,
       sessionId,
       { prompt: interval[3] ?? input.text, requestId: input.requestId },
-      { expression, timeZone: "UTC" },
+      { everyMs },
     );
   });
 }
 
 function loopLine(loop: Loop): string {
   const mode = loop.mode === "self_paced" ? "self-paced" : "fixed interval";
-  return `Loop ${loop.state} (${mode}): ${loop.prompt}`;
+  const line = `Loop ${loop.state} (${mode}): ${loop.prompt}`;
+  return loop.waitsForAnswer ? `${line} (${loopWaitWords}.)` : line;
 }
 
 const loopPrompt = {
@@ -860,15 +993,62 @@ export const loopCatalog = catalog([
   },
 ]);
 
+const StoredEvery = Schema.Struct({
+  mode: Schema.Literal("fixed_interval"),
+  cron: Schema.Struct({
+    expression: Schema.String,
+    timeZone: Schema.Literal("UTC"),
+  }),
+  nextDueAt: Schema.Int,
+});
+const readStoredEvery = Schema.decodeUnknownOption(StoredEvery);
+const readStoredFields = Schema.decodeUnknownOption(
+  Schema.Record(Schema.String, JsonValueSchema),
+);
+
+/**
+ * State v3 kept "every N minutes or hours" as a cron step, which restarts each
+ * hour or day: every 45 minutes ran at :00 and :45. The loop keeps its next
+ * moment and is even from there.
+ */
+function evenInterval(row: StoredRecordV0) {
+  const stored = readStoredEvery(row.value);
+  if (Option.isNone(stored)) return null;
+  const { expression } = stored.value.cron;
+  const minutes = /^0 \*\/(\d+) \* \* \* \*$/u.exec(expression)?.[1];
+  const hours = /^0 0 \*\/(\d+) \* \* \*$/u.exec(expression)?.[1];
+  const everyMs =
+    minutes === undefined
+      ? Number(hours) * 3_600_000
+      : Number(minutes) * 60_000;
+  if (!Number.isSafeInteger(everyMs) || everyMs <= 0) return null;
+  return {
+    cron: null,
+    interval: { everyMs, anchorAt: stored.value.nextDueAt },
+  };
+}
+
+/** State v4: an every-N loop is an even interval, and no loop expires. */
+function loopWithoutExpiry(row: StoredRecordV0): StoredRecordV0 {
+  const fields = readStoredFields(row.value);
+  if (Option.isNone(fields)) return row;
+  const kept = Object.fromEntries(
+    Object.entries(fields.value).filter(([key]) => key !== "expiresAt"),
+  );
+  const even = evenInterval(row);
+  return { ...row, value: even === null ? kept : { ...kept, ...even } };
+}
+
 /** Durable Session loop implementation with prompts, controls and scheduled occurrences. */
 export const loopExtension: RosteredExtensionV0 = defineExtension({
   id: loopContract.id,
-  version: "4.0.0",
+  version: "5.0.0",
 })
   .config(config)
   .state({
-    version: 3,
+    version: 4,
     collections,
+    migrations: { 3: (row) => [loopWithoutExpiry(row)] },
   })
   .define({
     prompt: (ctx, { sessionId }) =>
@@ -926,8 +1106,7 @@ export const loopExtension: RosteredExtensionV0 = defineExtension({
           start(ctx, sessionId, input, null),
         startFixedInterval: ({ sessionId, input }) =>
           start(ctx, sessionId, input, {
-            expression: input.expression,
-            timeZone: input.timeZone,
+            cron: { expression: input.expression, timeZone: input.timeZone },
           }),
         pause: ({ sessionId }) => pauseLoop(ctx, sessionId),
         resume: ({ sessionId }) => resumeLoop(ctx, sessionId),

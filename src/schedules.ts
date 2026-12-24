@@ -1,9 +1,24 @@
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import * as z from "zod";
 
 import { Schedule, ScheduleListInput } from "./almanac/schema.js";
 import { Loop, LoopListInput } from "./loop/schema.js";
 import { SessionId as LoopSessionId } from "./internal/schedule-fields.js";
+
+/**
+ * One Loop as a schedule list carries it. Installed Apps and older clients read
+ * this shape strictly, so a field may not come or go here with the chat's Loop.
+ */
+const LoopRow = Schema.Struct({
+  ...Struct.omit(Loop.fields, ["interval", "waitsForAnswer"]),
+  /** Always null: a loop runs until it is stopped. */
+  expiresAt: Schema.NullOr(Schema.Int),
+  /** Why the next time is when it is: the model's words, or an even loop's pace such as "every 45 minutes". */
+  reason: Loop.fields.reason,
+  /** Session containing this exact Loop. */
+  sessionId: LoopSessionId,
+});
 
 const identity = z.string().min(1).max(256);
 
@@ -49,11 +64,7 @@ export const agentScheduleRowSchema = Schema.Union([
     /** Identifies the native Loop representation. */
     kind: Schema.Literal("loop"),
     /** Retained Loop row with the Session identity used to address its owner. */
-    schedule: Schema.Struct({
-      ...Loop.fields,
-      /** Session containing this exact Loop. */
-      sessionId: LoopSessionId,
-    }),
+    schedule: LoopRow,
   }),
 ]);
 /** One Agent's retained schedule, including its native content. */

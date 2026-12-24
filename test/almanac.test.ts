@@ -113,24 +113,16 @@ it("does not recreate a recurring schedule's deleted Session after its first acc
     const refused = await host.almanac.call("read", {
       scheduleId: created.id,
     });
+    // Nothing tries again: the schedule ends with its conversation.
     expect(refused).toMatchObject({
-      state: "active",
-      attempt: 1,
+      state: "cancelled",
       lastCommandId: accepted?.lastCommandId,
+      lastError: "Its conversation was deleted.",
     });
-    expect(refused?.lastError).toContain("unavailable");
     expect((await host.extensions.list())[0]?.status).toBe("running");
-    // A retry retains the successful-send evidence and still cannot recreate it.
-    vi.setSystemTime(new Date("2026-10-08T16:03:00Z"));
-    await host.drain();
-    expect(
-      (await Effect.runPromise(host.agent.listSessions())).sessions,
-    ).toEqual([]);
-    expect(
-      await host.almanac.call("read", { scheduleId: created.id }),
-    ).toMatchObject({
-      attempt: 2,
-      lastCommandId: accepted?.lastCommandId,
+    expect(await host.pendingWork()).toEqual({
+      pending: false,
+      nextWakeAt: null,
     });
   } finally {
     await host.dispose();
@@ -250,6 +242,67 @@ it("fires a recurring schedule on its cron cadence and coalesces missed occurren
     await expect(host.almanac.call("list", {})).resolves.toEqual([
       expect.objectContaining({ id: "hourly", state: "cancelled" }),
     ]);
+  } finally {
+    await host.dispose();
+  }
+});
+
+it("does not bring back a conversation deleted before its schedule first ran", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-24T07:00:00Z"));
+  const host = await openAlmanac();
+  try {
+    await Effect.runPromise(
+      host.agent
+        .session("garden")
+        .send("Hello", { requestId: "hello", delivery: "followUp" }),
+    );
+    await host.drain();
+    const created = await host.almanac.call("createRecurring", {
+      requestId: "every-morning",
+      sessionId: "garden",
+      prompt: "Water the ferns",
+      expression: "0 8 * * *",
+      timeZone: "UTC",
+    });
+    await Effect.runPromise(host.agent.deleteSession("garden"));
+    vi.setSystemTime(new Date("2026-12-24T08:00:00Z"));
+    await host.drain();
+    expect(
+      (await Effect.runPromise(host.agent.listSessions())).sessions,
+    ).toEqual([]);
+    expect(
+      await host.almanac.call("read", { scheduleId: created.id }),
+    ).toMatchObject({
+      state: "cancelled",
+      lastCommandId: null,
+      lastError: "Its conversation was deleted.",
+    });
+  } finally {
+    await host.dispose();
+  }
+});
+
+it("takes back a waiting occurrence when its schedule is cancelled", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-24T07:59:00Z"));
+  const host = await openAlmanac();
+  try {
+    const created = await host.almanac.call("createRecurring", {
+      requestId: "minutely",
+      sessionId: "garden",
+      prompt: "Water the ferns",
+      expression: "* * * * *",
+      timeZone: "UTC",
+    });
+    vi.setSystemTime(new Date("2026-12-24T08:00:00Z"));
+    // One tick admits the occurrence; its run waits for the next one.
+    await host.reconcile();
+    const due = await host.almanac.call("read", { scheduleId: created.id });
+    expect(due?.lastCommandId).toEqual(expect.any(String));
+    await host.almanac.call("cancel", { scheduleId: created.id });
+    await host.drain();
+    expect(await host.messages("garden")).toEqual([]);
   } finally {
     await host.dispose();
   }

@@ -1,9 +1,14 @@
 import type { SessionAgent } from "@fungi.computer/session-wire";
 import { bindAgentExtension } from "@fungi.computer/session-wire";
+import * as Struct from "effect/Struct";
 import type * as z from "zod";
 
 import { almanacContract } from "../almanac/contract.js";
-import { loopContract } from "../loop/contract.js";
+import {
+  loopContract,
+  loopIntervalWords,
+  type Loop,
+} from "../loop/contract.js";
 import {
   agentScheduleListInputSchema,
   agentScheduleTargetSchema,
@@ -12,6 +17,28 @@ import {
   type AgentScheduleTarget,
   type AgentScheduleControlReceipt,
 } from "../schedules.js";
+
+/** The one place where the chat's Loop becomes the listed row. */
+function loopRow(
+  agentId: string,
+  sessionId: string,
+  loop: Loop,
+): AgentScheduleRow {
+  const { interval } = loop;
+  return {
+    agentId,
+    kind: "loop",
+    schedule: {
+      ...Struct.omit(loop, ["interval", "waitsForAnswer"]),
+      sessionId,
+      expiresAt: null,
+      reason:
+        interval === undefined
+          ? loop.reason
+          : loopIntervalWords(interval.everyMs),
+    },
+  };
+}
 
 /**
  * Read one already-admitted Agent, without scanning Sessions or draining pages.
@@ -52,7 +79,8 @@ export async function readAgentSchedulePage(
     "list",
     nativeInput,
   );
-  for (const schedule of rows) items.push({ agentId, kind: "loop", schedule });
+  for (const { sessionId, ...loop } of rows)
+    items.push(loopRow(agentId, sessionId, loop));
   const last = rows.at(-1);
   return {
     items,
@@ -89,11 +117,7 @@ export async function controlAgentScheduleWithContent(
         : "stopLoop",
     { sessionId: target.sessionId, loopId: target.loopId },
   );
-  return {
-    agentId: target.agentId,
-    kind: "loop",
-    schedule: { ...loop, sessionId: target.sessionId },
-  };
+  return loopRow(target.agentId, target.sessionId, loop);
 }
 
 /** Control an already-admitted owner; manage-only callers receive no read content. */

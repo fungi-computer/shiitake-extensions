@@ -22,7 +22,6 @@ function contribution(
         loop: {
           loopId: "loop-test",
           origin: "human",
-          expiresAt: null,
           prompt: "Check the kiln",
           mode: cron === null ? "self_paced" : "fixed_interval",
           cron,
@@ -120,7 +119,6 @@ it("keeps the footer title to one short line for a long prompt", () => {
         loop: {
           loopId: "loop-long",
           origin: "human",
-          expiresAt: null,
           prompt: long,
           mode: "self_paced",
           cron: null,
@@ -138,4 +136,47 @@ it("keeps the footer title to one short line for a long prompt", () => {
   expect(result.panel[0]?.title.endsWith("…")).toBe(true);
   expect(result.panel[0]?.title.length).toBeLessThan(100);
   expect(result.panel[0]?.detail).toBe(long.slice(0, 1024));
+});
+
+it("says in the chat that a stopped loop waits, and how to go on or end it", () => {
+  if (loopClient.contribute === undefined)
+    throw new Error("Loop client is missing");
+  const result = admit(
+    loopClient.contribute({
+      status: "running",
+      revision: "sha256:loop-test",
+      value: encode({
+        loop: {
+          loopId: "loop-test",
+          origin: "human",
+          prompt: "Check the kiln",
+          mode: "self_paced",
+          cron: null,
+          state: "paused",
+          commandId: "loop-command",
+          reason: null,
+          nextDueAt: null,
+          lastError: null,
+          consecutiveFailures: 0,
+          waitsForAnswer: true,
+        },
+      }),
+      catalog: { protocol: "whistle.catalog/v1", commands: [] },
+    }),
+  );
+  expect(result.panel).toEqual([
+    expect.objectContaining({
+      title:
+        "Waiting for your next message; the loop goes on after the answer · Check the kiln",
+      detail: "Type /loop stop to end it",
+      actions: [
+        { id: "loop", label: "Go on now", input: { action: "resume" } },
+        { id: "loop", label: "Stop loop", input: { action: "stop-ask" } },
+      ],
+    }),
+  ]);
+  expect(result.waiting).toEqual({
+    summary: "Send a message to go on with the loop",
+    cancel: { id: "loop", label: "stop loop", input: { action: "stop-ask" } },
+  });
 });

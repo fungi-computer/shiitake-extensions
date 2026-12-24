@@ -8,7 +8,7 @@ export { Loop, LoopCron } from "./schema.js";
 
 /**
  * Session loop: one repeated prompt per Session, either paced by the model
- * (`schedule_next`) or by a fixed cron cadence. Shared by the server
+ * (`schedule_next`) or by a fixed cadence. Shared by the server
  * extension and every client; its schemas are the one decoder.
  */
 
@@ -110,7 +110,7 @@ export const loopContract = {
       /** Return the resumed Loop without changing accepted work. */
       output: Loop,
     },
-    /** Cancel an identified Loop's future occurrences, retaining accepted work. */
+    /** Cancel an identified Loop: its future occurrences and one still waiting. */
     stopLoop: {
       /** The Agent owns the identified Loop and its Session. */
       scope: "agent",
@@ -175,7 +175,7 @@ export const loopContract = {
       /** Return the resumed loop. */
       output: Loop,
     },
-    /** Stop future occurrences of the current loop. */
+    /** Stop the current loop: its future occurrences and one still waiting. */
     stop: {
       /** The Session owns this loop. */
       scope: "session",
@@ -191,3 +191,15 @@ export const loopContract = {
     schema: LoopProjection,
   },
 } as const;
+
+/** What a loop that waits for the person says, on every surface. */
+export const loopWaitWords =
+  "Waiting for your next message; the loop goes on after the answer";
+
+/** "every 45 minutes": the pace of a fixed loop kept as an even interval. */
+export function loopIntervalWords(everyMs: number): string {
+  const minutes = everyMs / 60_000;
+  const [count, unit] =
+    minutes % 60 === 0 ? [minutes / 60, "hour"] : [minutes, "minute"];
+  return `every ${count === 1 ? unit : `${String(count)} ${unit}s`}`;
+}

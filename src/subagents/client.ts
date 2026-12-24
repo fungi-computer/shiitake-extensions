@@ -48,7 +48,12 @@ function row(agent: Subagent): PanelRow {
   };
   // The question itself, so a person can decide without opening the child.
   const asked = agent.ask?.questions[0]?.question;
-  const text = asked ?? agent.attention;
+  const question = asked ?? agent.attention;
+  // The person's answer was lost on the way: say so before the question.
+  const text =
+    agent.answerFailed === undefined
+      ? question
+      : `Your answer was not sent: ${agent.answerFailed}. ${question ?? ""}`.trim();
   const detailed =
     text === undefined ? base : { ...base, detail: text.slice(0, 200) };
   // An Agent created but never messaged has no conversation to open yet.
@@ -120,7 +125,13 @@ function summary(view: SubagentsProjection): PanelRow {
           `${String(n)} ${state === "needs_you" ? needsLabel : presentation[state].label}`,
       ),
   ];
-  const total = count("working") + count("needs_you");
+  // Every child named beside it is one of them; idle ones stay unsaid.
+  const total =
+    count("working") +
+    count("waiting_on_agent") +
+    count("needs_you") +
+    count("failed") +
+    count("unavailable");
   const tone: PanelRow["tone"] =
     count("needs_you") > 0
       ? "attention"

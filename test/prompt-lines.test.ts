@@ -39,7 +39,7 @@ const rules = {
     "only in the active self-paced loop's own run, clamped to 60–3600 seconds",
     "Omitting it ends that loop",
     "stop works in any Session run",
-    "Human pause/resume/stop and Esc remain user controls",
+    "Human pause/resume/stop remain user controls",
   ],
   plan: [
     "update_plan({explanation?,steps:[{step,status:'pending'|'in_progress'|'completed'}]})",

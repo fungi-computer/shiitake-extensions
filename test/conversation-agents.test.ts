@@ -339,7 +339,7 @@ it("bounds each live child-command tick to three owner reads, then stops at sett
     childStore.close();
     fixture.close();
   }
-}, 10_000);
+});
 
 it("uses the recipient's admitted Session when a delegated send omits one", async () => {
   const fixture = sqliteOwner();

@@ -111,7 +111,6 @@ it.each([
       store.close();
     }
   },
-  10_000,
 );
 
 it.each([false, true])(

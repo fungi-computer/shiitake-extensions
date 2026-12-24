@@ -1133,7 +1133,6 @@ it.each(["stop", "proceed_with_recommended"] as const)(
       store.close();
     }
   },
-  10_000,
 );
 
 it("cancelling a run closes both its live and parked questions without a follow-up", async () => {
@@ -1563,7 +1562,6 @@ it.each(["wait", "continue"] as const)(
       store.close();
     }
   },
-  10_000,
 );
 
 it("parks after a short live window, well before the sandbox gate cuts a call at 120 s", async () => {

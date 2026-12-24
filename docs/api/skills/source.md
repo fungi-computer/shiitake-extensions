@@ -83,11 +83,30 @@ Discovered skill descriptions and diagnostics from the same scan.
 
 ---
 
+### SkillRequester
+
+```ts
+type SkillRequester =
+  | Readonly<{
+      kind: "person";
+    }>
+  | Readonly<{
+      kind: "work";
+      commandId: string | null;
+    }>;
+```
+
+Host-authenticated person command, or the accepted work asking for a skill.
+Never model input.
+
+---
+
 ### SkillCatalogRequest
 
 ```ts
 type SkillCatalogRequest = Readonly<{
   sessionId: string;
+  requester?: SkillRequester;
   signal: AbortSignal;
 }>;
 ```
@@ -102,6 +121,7 @@ skills.
 ```ts
 type SkillReadRequest = Readonly<{
   sessionId: string;
+  requester?: SkillRequester;
   name: string;
   file: string | undefined;
   signal: AbortSignal;

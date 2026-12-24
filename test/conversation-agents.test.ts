@@ -328,12 +328,10 @@ it("bounds each live child-command tick to three owner reads, then stops at sett
     expect(childReads.mock.calls.length).toBeLessThanOrEqual(3);
     expect(source.hasLiveChildCommand("parent")).toBe(true);
     childReads.mockClear();
-    await expect.poll(() => reads, { timeout: 3_000 }).toBe(2);
+    await expect.poll(() => reads).toBe(2);
     expect(childReads.mock.calls.length).toBeLessThanOrEqual(3);
     await child.drain();
-    await expect
-      .poll(() => source.hasLiveChildCommand("parent"), { timeout: 7_000 })
-      .toBe(false);
+    await expect.poll(() => source.hasLiveChildCommand("parent")).toBe(false);
   } finally {
     await child.close();
     childStore.close();

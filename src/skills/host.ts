@@ -21,7 +21,7 @@ import {
   CatalogStep,
   done,
 } from "../internal/catalog.js";
-import type { SkillCatalog, SkillSource } from "./source.js";
+import type { SkillCatalog, SkillRequester, SkillSource } from "./source.js";
 
 const id = ExtensionId.make("botanical-skills");
 /** Host admission for skill discovery prompts, load tools and human controls. */
@@ -94,6 +94,9 @@ function discoverySummary(catalog: SkillCatalog): string {
     : summary;
 }
 
+const namesOnly =
+  "Descriptions are left out here to save room; load a skill to read what it does.";
+
 function promptSections(catalog: SkillCatalog): readonly PromptSectionV0[] {
   const skills = catalog.skills;
   const summary = discoverySummary(catalog);
@@ -111,6 +114,23 @@ function promptSections(catalog: SkillCatalog): readonly PromptSectionV0[] {
     `${sections.length === 0 ? `${config.introduction}\n` : ""}${body}`;
   const encoder = new TextEncoder();
   let body = "";
+  let names = "";
+  const add = () => {
+    const section = {
+      name:
+        sections.length === 0
+          ? "skills"
+          : `skills-${String(sections.length + 1)}`,
+      text: frame(body),
+    };
+    // Every name stays while there is room for one; descriptions go first.
+    const short = frame(`${namesOnly}\n${names}`);
+    sections.push(
+      short.length < section.text.length ? { ...section, short } : section,
+    );
+    body = "";
+    names = "";
+  };
   for (const skill of skills) {
     const description =
       skill.description.length > config.maximumPromptDescriptionCharacters
@@ -120,30 +140,18 @@ function promptSections(catalog: SkillCatalog): readonly PromptSectionV0[] {
       skill.origin.kind === "extension"
         ? ` (from ${skill.origin.extensionId})`
         : "";
-    const entry = `- ${skill.name}${origin}: ${description.replace(/\s+/gu, " ").trim()}\n`;
+    const name = `- ${skill.name}${origin}`;
+    const entry = `${name}: ${description.replace(/\s+/gu, " ").trim()}\n`;
     if (
       body &&
       encoder.encode(frame(body + entry)).byteLength >
         config.maximumSectionBytes
-    ) {
-      sections.push({
-        name:
-          sections.length === 0
-            ? "skills"
-            : `skills-${String(sections.length + 1)}`,
-        text: frame(body),
-      });
-      body = "";
-    }
+    )
+      add();
     body += entry;
+    names += `${name}\n`;
   }
-  sections.push({
-    name:
-      sections.length === 0
-        ? "skills"
-        : `skills-${String(sections.length + 1)}`,
-    text: frame(body),
-  });
+  add();
   if (summary) sections.push({ name: "skills-discovery", text: summary });
   return sections;
 }
@@ -242,17 +250,10 @@ export function skillsExtension({
   /** What to say when no skills are installed, where the host keeps them. */
   empty?: string | undefined;
 }>): RosteredExtensionV0 {
-  // Commands run inside a synchronous core transaction, so /skills shows the
-  // latest discovery for its Session, taken before each model request. A
-  // source may answer differently per Session, so no Session sees another's.
-  const latest = new Map<string, SkillCatalog>();
-  const discover = (sessionId: string) =>
-    Effect.promise((signal) => source.catalog({ sessionId, signal })).pipe(
-      Effect.tap((found) =>
-        Effect.sync(() => {
-          latest.set(sessionId, found);
-        }),
-      ),
+  // Every read uses its own live audience; a Session can contain work from several origins.
+  const discover = (sessionId: string, requester: SkillRequester) =>
+    Effect.promise((signal) =>
+      source.catalog({ sessionId, requester, signal }),
     );
   return defineExtension({ id, version: "1.1.0" })
     .config(empty === undefined ? config : { ...config, empty })
@@ -274,16 +275,18 @@ export function skillsExtension({
         specs: commands,
         handlers: () => ({
           skills: {
-            // Scan outside the transaction when this Session has no catalog yet,
-            // so /skills works before the first model request.
-            prepare: ({ sessionId, input }) =>
+            // Scan outside the transaction for this caller, including before the first turn.
+            prepare: ({ sessionId, input, caller }) =>
               Effect.gen(function* () {
-                const found =
-                  latest.get(sessionId) ??
-                  (yield* discover(sessionId).pipe(
-                    // A failed scan reads as "not finished"; the next run scans again.
-                    Effect.catchCause(() => Effect.succeed(undefined)),
-                  ));
+                const found = yield* discover(
+                  sessionId,
+                  caller === undefined
+                    ? { kind: "person" }
+                    : { kind: "work", commandId: null },
+                ).pipe(
+                  // A failed scan reads as "not finished"; the next request scans again.
+                  Effect.catchCause(() => Effect.succeed(undefined)),
+                );
                 const step =
                   found === undefined
                     ? done({
@@ -298,13 +301,19 @@ export function skillsExtension({
       },
       prompt: (_context, run) =>
         Effect.gen(function* () {
-          const catalog = yield* discover(run.sessionId);
+          const catalog = yield* discover(run.sessionId, {
+            kind: "work",
+            commandId: run.workId,
+          });
           yield* reportDiagnostics(catalog);
           return promptSections(catalog);
         }),
       tools: (_context, run) =>
         Effect.gen(function* () {
-          const catalog = yield* discover(run.sessionId);
+          const catalog = yield* discover(run.sessionId, {
+            kind: "work",
+            commandId: run.workId,
+          });
           return Mycelium.module({
             id: "botanical.skills",
             name: "skill",
@@ -331,6 +340,7 @@ export function skillsExtension({
                 execute: async ({ name, file }, context) => {
                   const loaded = await source.read({
                     sessionId: run.sessionId,
+                    requester: { kind: "work", commandId: run.workId },
                     name,
                     file: file === "SKILL.md" ? undefined : file,
                     signal: context.signal,

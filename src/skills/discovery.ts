@@ -15,9 +15,13 @@ import type {
  */
 
 /** Most skills one catalog admits. */
-export const maximumSkillCount = 64;
-/** Most bytes the catalog's JSON may take. */
-export const maximumCatalogBytes = 16_000;
+export const maximumSkillCount = 512;
+/**
+ * Most bytes the catalog's JSON may take. The list goes into every prompt. When
+ * other extensions leave less room there, the prompt keeps the names and drops
+ * descriptions from the end of the list.
+ */
+export const maximumCatalogBytes = 48_000;
 /** Most bytes one skill file may be. */
 export const maximumFileBytes = 128 * 1_024;
 /** Most folder entries one discovery or supporting-file walk may visit. */
@@ -143,7 +147,7 @@ export function skillCatalogOf(state: SkillAdmission): SkillCatalog {
  * Admit one parsed skill to the catalog, or say why not: a name that does not
  * match its folder or the naming rule and an overlong description are
  * warnings; a name already taken loses; a skill that disables model
- * invocation is skipped; the catalog's 64-skill and 16 KB bounds hold.
+ * invocation is skipped; the catalog's count and size bounds hold.
  */
 export function admitSkill(
   state: SkillAdmission,
@@ -215,7 +219,7 @@ export function admitSkill(
       skillDiagnostic(
         skillPath,
         "bound",
-        "Skill catalog exceeds its 64-skill or 16 KB bound",
+        `The skill list is full: at most ${String(maximumSkillCount)} skills and ${String(maximumCatalogBytes / 1000)} KB of names and descriptions`,
       ),
     );
     return;

@@ -68,7 +68,7 @@ it.each([
       const joinsAsWaiter = same && secondMode === "wait";
       if (!joinsAsWaiter)
         await expect
-          .poll(() => results.get("second"), { timeout: 3_000 })
+          .poll(() => results.get("second"))
           .toEqual(
             same
               ? { status: "parked", askId, note: mintedId }

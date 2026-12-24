@@ -85,10 +85,20 @@ describe("the rules every host applies to a SKILL.md", () => {
       "warning",
     ]);
     const full = newSkillAdmission();
-    for (let index = 0; index < 66; index += 1)
+    for (let index = 0; index < 150; index += 1)
       admitSkill(full, found(`skill-${String(index)}`));
-    expect(skillCatalogOf(full).skills).toHaveLength(64);
-    expect(full.diagnostics.at(-1)?.reason).toBe("bound");
+    expect(skillCatalogOf(full).skills).toHaveLength(150);
+    expect(full.diagnostics).toEqual([]);
+    for (let index = 0; index < 50; index += 1)
+      admitSkill(full, found(`long-${String(index)}`, "x".repeat(1_000)));
+    expect(
+      JSON.stringify(skillCatalogOf(full).skills).length,
+    ).toBeLessThanOrEqual(48_000);
+    expect(full.diagnostics.at(-1)).toMatchObject({
+      reason: "bound",
+      message:
+        "The skill list is full: at most 512 skills and 48 KB of names and descriptions",
+    });
   });
 });
 

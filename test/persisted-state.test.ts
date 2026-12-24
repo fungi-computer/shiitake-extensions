@@ -133,7 +133,7 @@ it("reopens pre-origin Goal/Loop/Plan records without rewriting their bytes", as
   }
 });
 
-it("reopens Question v1 while leaving the retired installed Ask ledger untouched", async () => {
+it("opens Question while leaving the retired installed Ask ledger untouched", async () => {
   const store = sqliteOwner();
   const roster = grantAll([
     goalExtension,
@@ -150,10 +150,10 @@ it("reopens Question v1 while leaving the retired installed Ask ledger untouched
       requestId: "question-rename-goal",
     });
     await host.close();
-    // The collections and v1 are unchanged. Represent the old installed
+    // The installed Ask ledger was v1. Represent the old installed
     // owner identity without introducing a runtime alias or migration.
     store.owner.sql.exec(
-      "UPDATE shiitake_extension_state SET extension_id = ? WHERE extension_id = ?",
+      "UPDATE shiitake_extension_state SET extension_id = ?, state_version = 1 WHERE extension_id = ?",
       "botanical-session-ask",
       "botanical-session-question",
     );
@@ -193,7 +193,7 @@ it("reopens Question v1 while leaving the retired installed Ask ledger untouched
       { extension_id: "botanical-session-goal", state_version: 8 },
       { extension_id: "botanical-session-loop", state_version: 4 },
       { extension_id: "botanical-session-plan", state_version: 2 },
-      { extension_id: "botanical-session-question", state_version: 1 },
+      { extension_id: "botanical-session-question", state_version: 2 },
     ]);
   } finally {
     await host.close();

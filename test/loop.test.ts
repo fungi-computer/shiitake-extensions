@@ -966,6 +966,65 @@ it("keeps a fixed interval loop running until it is stopped", async () => {
 });
 
 it.each([
+  ["self-paced", "startSelfPaced"],
+  ["fixed interval", "startFixedInterval"],
+] as const)(
+  "pauses a %s loop whose tick is refused for credit, and resume goes on",
+  async (_mode, command) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const now = Date.parse("2026-10-06T12:00:00Z");
+    vi.setSystemTime(now);
+    const refused = Object.assign(
+      fauxAssistantMessage("", { stopReason: "error" }),
+      {
+        modelFailure: {
+          provider: "faux",
+          cause: { code: "insufficient_credit" as const },
+        },
+      },
+    );
+    const host = await openLoop({
+      model: scriptedModel([refused, fauxAssistantMessage("checked")]),
+    });
+    try {
+      const cadence =
+        command === "startFixedInterval"
+          ? { expression: "0 * * * *", timeZone: "UTC" }
+          : {};
+      await host.loop.call(command, {
+        prompt: "Check",
+        requestId: "credit",
+        ...cadence,
+      });
+      await host.drain();
+      expect(await host.view()).toMatchObject({
+        value: {
+          loop: {
+            state: "paused",
+            reason:
+              "Paused: there is not enough credit for the model. Add credit, then use /loop resume.",
+          },
+        },
+      });
+      expect((await host.pendingWork()).nextWakeAt).toBeNull();
+      vi.setSystemTime(now + 2 * 60 * 60 * 1000);
+      await host.drain();
+      expect(await host.userPrompts()).toBe(1);
+
+      await host.loop.call("resume", {});
+      expect(await host.view()).toMatchObject({
+        value: { loop: { state: "active", reason: null } },
+      });
+      vi.setSystemTime(now + 4 * 60 * 60 * 1000);
+      await host.drain();
+      expect(await host.userPrompts()).toBe(2);
+    } finally {
+      await host.dispose();
+    }
+  },
+);
+
+it.each([
   ["goal first", [goalExtension, loopExtension]],
   ["loop first", [loopExtension, goalExtension]],
 ] as const)(

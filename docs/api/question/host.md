@@ -8,27 +8,6 @@
 
 # question/host
 
-## Type Aliases
-
-### QuestionApprovalSource
-
-```ts
-type QuestionApprovalSource = Readonly<{
-  prepare: (
-    sessionId,
-    write,
-  ) => Promise<
-    Readonly<{
-      key: string;
-      label: string;
-      description: string;
-    }>
-  >;
-}>;
-```
-
-Host admission for a proposed write; no model-supplied prose is returned.
-
 ## Variables
 
 ### questionExtension
@@ -54,17 +33,16 @@ Local's roster sends an Ask to the Agent that sent the asking work first.
 ### questionExtensionFor()
 
 ```ts
-function questionExtensionFor(routesToSender, approvals?): RosteredExtensionV0;
+function questionExtensionFor(routesToSender): RosteredExtensionV0;
 ```
 
 One durable question owner over the ordinary extension doors.
 
 #### Parameters
 
-| Parameter        | Type                                                                                                                                                    |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `routesToSender` | `boolean`                                                                                                                                               |
-| `approvals?`     | `Readonly`\<\{ `prepare`: (`sessionId`, `write`) => `Promise`\<`Readonly`\<\{ `key`: `string`; `label`: `string`; `description`: `string`; \}\>\>; \}\> |
+| Parameter        | Type      |
+| ---------------- | --------- |
+| `routesToSender` | `boolean` |
 
 #### Returns
 

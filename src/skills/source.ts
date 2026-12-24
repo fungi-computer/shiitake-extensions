@@ -59,10 +59,25 @@ export type SkillCatalog = Readonly<{
   diagnostics: readonly SkillDiagnostic[];
 }>;
 
+/** Host-authenticated person command, or the accepted work asking for a skill. Never model input. */
+export type SkillRequester =
+  | Readonly<{
+      /** A direct person command, authenticated by the host. */
+      kind: "person";
+    }>
+  | Readonly<{
+      /** A model turn or Agent command. */
+      kind: "work";
+      /** Accepted durable work id; null when no work identity is available. */
+      commandId: string | null;
+    }>;
+
 /** The run asking for discovery: a host may show different Sessions different skills. */
 export type SkillCatalogRequest = Readonly<{
   /** Session whose run is asking. */
   sessionId: string;
+  /** Missing context is unknown work, never a person. */
+  requester?: SkillRequester;
   /** Cancels the scan. */
   signal: AbortSignal;
 }>;
@@ -71,6 +86,8 @@ export type SkillCatalogRequest = Readonly<{
 export type SkillReadRequest = Readonly<{
   /** Session whose run is asking. */
   sessionId: string;
+  /** Missing context is unknown work, never a person. */
+  requester?: SkillRequester;
   /** Name of the skill to load. */
   name: string;
   /** Contained supporting file; undefined selects SKILL.md. */

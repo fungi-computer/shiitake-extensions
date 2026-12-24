@@ -1,3 +1,4 @@
+import { hangLimits } from "../../../tooling/repository/scripts/test-limits.mjs";
 import { clientContributionSchemaV1 } from "@fungi.computer/shiitake/client-entry";
 import { bindSessionExtension } from "@fungi.computer/session-wire";
 import { defineExtension } from "@fungi.computer/shiitake/extensions";
@@ -158,7 +159,7 @@ async function settle(
         expect.objectContaining(expected),
       );
     },
-    { timeout: 5_000, interval: 10 },
+    { timeout: hangLimits.expect.poll.timeout, interval: 10 },
   );
 }
 
@@ -1127,7 +1128,7 @@ it("answers an escalated child's question from the parent's footer through the c
       expect(snapshot.pending.prompts[0]?.text).toContain("SQLite");
       expect(snapshot.attention).toEqual([]);
     },
-    { timeout: 5_000, interval: 10 },
+    { timeout: hangLimits.expect.poll.timeout, interval: 10 },
   );
 });
 

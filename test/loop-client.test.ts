@@ -138,10 +138,13 @@ it("keeps the footer title to one short line for a long prompt", () => {
   expect(result.panel[0]?.detail).toBe(long.slice(0, 1024));
 });
 
-it("says in the chat that a stopped loop waits, and how to go on or end it", () => {
+function endedOrWaiting(
+  patch: Pick<Loop, "state" | "reason" | "waitsForAnswer"> &
+    Partial<Pick<Loop, "prompt">>,
+) {
   if (loopClient.contribute === undefined)
     throw new Error("Loop client is missing");
-  const result = admit(
+  return admit(
     loopClient.contribute({
       status: "running",
       revision: "sha256:loop-test",
@@ -152,23 +155,28 @@ it("says in the chat that a stopped loop waits, and how to go on or end it", () 
           prompt: "Check the kiln",
           mode: "self_paced",
           cron: null,
-          state: "paused",
           commandId: "loop-command",
-          reason: null,
           nextDueAt: null,
           lastError: null,
           consecutiveFailures: 0,
-          waitsForAnswer: true,
+          ...patch,
         },
       }),
       catalog: { protocol: "whistle.catalog/v1", commands: [] },
     }),
   );
+}
+
+it("says in the chat that a stopped loop waits, and how to go on or end it", () => {
+  const result = endedOrWaiting({
+    state: "paused",
+    reason: null,
+    waitsForAnswer: true,
+  });
   expect(result.panel).toEqual([
     expect.objectContaining({
-      title:
-        "Waiting for your next message; the loop goes on after the answer · Check the kiln",
-      detail: "Type /loop stop to end it",
+      title: "Loop waits for your message",
+      detail: "Type /loop stop to end it · Check the kiln",
       actions: [
         { id: "loop", label: "Go on now", input: { action: "resume" } },
         { id: "loop", label: "Stop loop", input: { action: "stop-ask" } },
@@ -179,4 +187,37 @@ it("says in the chat that a stopped loop waits, and how to go on or end it", () 
     summary: "Send a message to go on with the loop",
     cancel: { id: "loop", label: "stop loop", input: { action: "stop-ask" } },
   });
+});
+
+it("keeps the waiting row to one line for a long prompt", () => {
+  const detail = endedOrWaiting({
+    state: "paused",
+    reason: null,
+    waitsForAnswer: true,
+    prompt: "Check the kiln\n".repeat(20),
+  }).panel[0]?.detail;
+  expect(detail).toMatch(/^Type \/loop stop to end it · Check the kiln .*…$/u);
+  expect(detail).not.toContain("\n");
+  expect(detail?.length).toBeLessThan(100);
+});
+
+it("shows a stopped loop in the neutral colour and a finished one in green", () => {
+  expect(
+    endedOrWaiting({ state: "cancelled", reason: "cancelled by user" }).panel,
+  ).toEqual([
+    {
+      id: "loop",
+      title: "Loop stopped",
+      detail: "Check the kiln",
+      tone: "muted",
+    },
+  ]);
+  expect(
+    endedOrWaiting({ state: "finished", reason: "The kiln is cool" }).panel,
+  ).toEqual([
+    expect.objectContaining({
+      title: "Loop · finished · self-paced · Check the kiln",
+      tone: "settled",
+    }),
+  ]);
 });

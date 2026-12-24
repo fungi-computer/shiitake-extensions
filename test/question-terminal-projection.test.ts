@@ -67,7 +67,7 @@ it("removes a withdrawn question from the live card projection before its tool s
     );
     Effect.runSync(Deferred.succeed(withdrawNow, undefined));
     await expect.poll(() => withdrawn).toBe(true);
-    await expect.poll(cards, { timeout: 3_000 }).toEqual([]);
+    await expect.poll(cards).toEqual([]);
     expect(fixture.result()).toBeUndefined();
     expect(
       await host
@@ -155,7 +155,7 @@ it.each(["declined", "expired", "cancelled"] as const)(
         await running;
         await host.drain();
       }
-      await expect.poll(cards, { timeout: 3_000 }).toEqual([]);
+      await expect.poll(cards).toEqual([]);
       expect(
         await host
           .session("questions")
@@ -172,9 +172,7 @@ it.each(["declined", "expired", "cancelled"] as const)(
         },
       });
       if (outcome !== "cancelled")
-        await expect
-          .poll(fixture.result, { timeout: 3_000 })
-          .toMatchObject({ status: outcome });
+        await expect.poll(fixture.result).toMatchObject({ status: outcome });
     } finally {
       Effect.runSync(Deferred.succeed(finishTool, undefined));
       await Effect.runPromise(session.abort);

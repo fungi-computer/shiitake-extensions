@@ -17,9 +17,11 @@ export function loopMenuPrompt(loop: Loop) {
     message: `${lead}${name}`,
     summary: loop.waitsForAnswer
       ? `${loopWaitWords}.`
-      : loop.mode === "self_paced"
-        ? "The Agent decides when to run it again."
-        : "It runs again on a fixed schedule.",
+      : !active && loop.reason !== null
+        ? loop.reason
+        : loop.mode === "self_paced"
+          ? "The Agent decides when to run it again."
+          : "It runs again on a fixed schedule.",
     facts: [
       {
         label: "Mode",

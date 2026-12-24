@@ -698,7 +698,7 @@ it("keeps Home's instruction section inside the extension prompt headroom", asyn
     await test.run();
     const prompt = test.prompts[0] ?? "";
     const extensions = prompt.slice(prompt.indexOf("[extension:"));
-    // Shiitake fails a run whose extension sections exceed 65,536 bytes.
+    // Shiitake cuts extension sections down to 65,536 bytes together.
     expect(new TextEncoder().encode(extensions).byteLength).toBeLessThan(
       65_536,
     );

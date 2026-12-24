@@ -1096,7 +1096,7 @@ it.each(["stop", "proceed_with_recommended"] as const)(
       const askId = attention.id;
       expect(attention.expiresAt - attention.since).toBe(300_000);
       vi.setSystemTime(attention.expiresAt);
-      await expect.poll(fixture.result, { timeout: 3_000 }).toEqual(
+      await expect.poll(fixture.result).toEqual(
         action === "stop"
           ? { status: "expired", action: "stop" }
           : {
@@ -1521,7 +1521,7 @@ it.each(["wait", "continue"] as const)(
       const askId = (await host.session("questions").read()).attention[0]?.id;
       if (askId === undefined) throw new Error("Expected question attention");
       Effect.runSync(Deferred.succeed(ready, askId));
-      await expect.poll(fixture.result, { timeout: 3_000 }).toEqual({
+      await expect.poll(fixture.result).toEqual({
         first: { result: "closed", status: "withdrawn" },
         second: { result: "closed", status: "withdrawn" },
         response:
@@ -1597,7 +1597,7 @@ it("parks after a short live window, well before the sandbox gate cuts a call at
     expect(fixture.result()).toBeUndefined();
     vi.setSystemTime(startedAt + 91_000);
     await expect
-      .poll(fixture.result, { timeout: 3_000 })
+      .poll(fixture.result)
       .toEqual({ status: "parked", askId, note: mintedId });
     await running;
     expect((await host.session("questions").read()).attention).toHaveLength(1);
@@ -1656,7 +1656,7 @@ it("parks a live Ask for a pending steer and lets Mule deliver that steer once",
       }),
     );
     await expect
-      .poll(fixture.result, { timeout: 3_000 })
+      .poll(fixture.result)
       .toEqual({ status: "parked", askId, note: mintedId });
     await running;
     const snapshot = await host.session("questions").read();
@@ -2858,7 +2858,7 @@ it("a late ask still parks before the transport's 120 s cut, measured from the e
     expect(fixture.result()).toBeUndefined();
     vi.setSystemTime(startedAt + 111_000);
     await expect
-      .poll(fixture.result, { timeout: 3_000 })
+      .poll(fixture.result)
       .toEqual({ status: "parked", askId, note: mintedId });
     await running;
   } finally {

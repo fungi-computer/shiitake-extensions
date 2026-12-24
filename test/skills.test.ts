@@ -24,6 +24,7 @@ import type {
   SkillCatalog,
   SkillDiagnostic,
   SkillOrigin,
+  SkillRequester,
   SkillSource,
 } from "../src/skills/source.js";
 import { openAgent, sqliteOwner } from "./fixtures/host.js";
@@ -35,12 +36,15 @@ function sourceFor(catalog: SkillCatalog) {
     file: string | undefined;
   }[] = [];
   const catalogs: string[] = [];
+  const requesters: (SkillRequester | undefined)[] = [];
   const source: SkillSource = {
-    catalog: ({ sessionId }) => {
+    catalog: ({ sessionId, requester }) => {
+      requesters.push(requester);
       catalogs.push(sessionId);
       return Promise.resolve(catalog);
     },
-    read: ({ sessionId, name, file }) => {
+    read: ({ sessionId, name, file, requester }) => {
+      requesters.push(requester);
       reads.push({ sessionId, name, file });
       return Promise.resolve({
         name,
@@ -52,7 +56,7 @@ function sourceFor(catalog: SkillCatalog) {
       });
     },
   };
-  return { source, reads, catalogs };
+  return { source, reads, catalogs, requesters };
 }
 
 async function exercise(
@@ -152,7 +156,7 @@ function prompts(requests: Context[]) {
 
 describe("skills extension", () => {
   it("lists compact metadata and exposes skill.load through forage, with bodies only in tool output", async () => {
-    const { source, reads, catalogs } = sourceFor({
+    const { source, reads, catalogs, requesters } = sourceFor({
       skills: [
         {
           name: "herdr",
@@ -210,6 +214,20 @@ describe("skills extension", () => {
         supportingFiles: [],
       },
     ]);
+    // Prompt discovery and both real tool reads carry the same accepted work identity.
+    expect(requesters.length).toBeGreaterThan(2);
+    for (const requester of requesters) {
+      if (requester?.kind !== "work")
+        throw new Error("A model skill request has no host work identity");
+      expect(requester.commandId).toEqual(expect.any(String));
+    }
+    expect(
+      new Set(
+        requesters.map((requester) =>
+          requester?.kind === "work" ? requester.commandId : null,
+        ),
+      ).size,
+    ).toBe(1);
     // The run's Session reaches both discovery and the read.
     expect(catalogs.length).toBeGreaterThan(0);
     expect(new Set(catalogs)).toEqual(new Set(["skills"]));
@@ -438,7 +456,7 @@ describe("skills extension", () => {
   });
 
   it("advertises /skills, which lists each discovered skill under its folder and shows the chosen file", async () => {
-    const { source, catalogs } = sourceFor({
+    const { source, catalogs, requesters } = sourceFor({
       skills: [
         {
           name: "botanical-retention",
@@ -565,8 +583,10 @@ describe("skills extension", () => {
       expect(notices).toEqual([
         "herdr\nCoordinate teams\n/home/fixture/.agents/skills/herdr/SKILL.md",
       ]);
-      // No prompt ran: /skills took its own scan, for this command's Session.
-      expect(catalogs).toEqual(["garden"]);
+      // No model turn ran: opening the list and answering the choice each scan
+      // for this person, so a previous work audience cannot be reused.
+      expect(catalogs).toEqual(["garden", "garden"]);
+      expect(requesters).toEqual([{ kind: "person" }, { kind: "person" }]);
       runtime.close();
     } finally {
       await host.close();

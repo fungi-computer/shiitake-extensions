@@ -63,7 +63,7 @@ function promptQuestion(
   next: FlowDraft,
   total: number,
 ) {
-  const base = {
+  const prompt = {
     type: "decision" as const,
     ...questionHeading(nextQuestion),
     options: nextQuestion.options.map((option) => ({
@@ -77,11 +77,6 @@ function promptQuestion(
       maxLength: 4_000,
     },
   };
-  const prompt = nextQuestion.options.some(
-    (option) => option.approval !== undefined,
-  )
-    ? { ...base, submitOnSelect: true as const }
-    : base;
   // Only present fields travel: the wire is JSON, which has no undefined.
   const numbered =
     total > 1

@@ -47,7 +47,7 @@ import { loopMenuPrompt, stopConfirmation } from "./prompts.js";
 
 /** The rules the model follows; the describe page and a live loop's prompt share them. */
 const rules =
-  "You may start loops yourself; one live loop per Session. Failed loop ticks retry with backoff; loop.get shows consecutiveFailures, lastError, and nextDueAt. schedule_next is allowed only in the active self-paced loop's own run, clamped to 60–3600 seconds. Omitting it ends that loop. When a person writes to you or stops the run, the loop goes on after your answer, and the answering run may call schedule_next to choose when. stop works in any Session run. Human pause/resume/stop remain user controls. A loop runs until it is stopped. Tell the person when you start one. For a daily or weekly cadence, use schedule.create (forage.describe({path:'schedule'})) instead.";
+  "You may start loops yourself; one live loop per Session. Failed loop ticks retry with backoff; loop.get shows consecutiveFailures, lastError, and nextDueAt. schedule_next is allowed only in the active self-paced loop's own run, clamped to 60–3600 seconds. Omitting it ends that loop. When a person writes to you or stops the run, the loop goes on after your answer, and the answering run may call schedule_next to choose when. stop works in any Session run. Human pause/resume/stop remain user controls. A loop runs until it is stopped; a tick refused for credit pauses it until it is resumed. Tell the person when you start one. For a daily or weekly cadence, use schedule.create (forage.describe({path:'schedule'})) instead.";
 
 /** Hashed prose and policy: every constant loop reads comes from here. */
 const config = {
@@ -64,6 +64,9 @@ const config = {
   scheduleDescription:
     "Schedule the original loop prompt after this run settles successfully. delaySeconds is clamped between 60 and 3600. The reason is stored as why now and does not change the loop prompt. Do not call this when the loop should end.",
 } as const;
+
+const outOfCredit =
+  "Paused: there is not enough credit for the model. Add credit, then use /loop resume.";
 
 /** One Session's durable loop row. */
 const LoopRow = Schema.Struct({
@@ -356,6 +359,22 @@ function settle(ctx: Context, run: SettledRunV0) {
       if (!loop.waitsForAnswer || run.outcome === "cancelled") return;
       if ((yield* ctx.personInput(run)).joined) yield* goOn(ctx, loop, run);
       return;
+    }
+    // Retrying cannot help until the person adds credit.
+    if (run.outcome === "failed" && run.refusedForCredit) {
+      yield* ctx.timers.cancel(loop.sessionId);
+      yield* commitLoop(ctx, {
+        ...loop,
+        state: "paused",
+        waitsForAnswer: false,
+        requested: null,
+        reason: outOfCredit,
+        // A self-paced loop resumes from this instant, so it runs at once.
+        nextDueAt: yield* Clock.currentTimeMillis,
+        lastError: null,
+        consecutiveFailures: 0,
+      });
+      return yield* ctx.observe(loop.sessionId);
     }
     // Our restart ended the run, not the person. A fixed loop goes on at its
     // next moment, already armed, so no moment is paid for twice.
@@ -776,6 +795,7 @@ function resumeLoop(ctx: Context, sessionId: string) {
       ...loop,
       state: "active",
       waitsForAnswer: false,
+      reason: null,
     };
     const resumed = due === null ? active : yield* arm(ctx, active, due);
     yield* commitLoop(ctx, resumed);
@@ -872,7 +892,9 @@ function startFromText(
 
 function loopLine(loop: Loop): string {
   const mode = loop.mode === "self_paced" ? "self-paced" : "fixed interval";
-  const line = `Loop ${loop.state} (${mode}): ${loop.prompt}`;
+  const why =
+    loop.state === "paused" && loop.reason !== null ? ` ${loop.reason}` : "";
+  const line = `Loop ${loop.state} (${mode}): ${loop.prompt}${why}`;
   return loop.waitsForAnswer ? `${line} (${loopWaitWords}.)` : line;
 }
 

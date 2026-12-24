@@ -1,5 +1,35 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.18.0
+
+### Minor Changes
+
+- Changes since 0.17.92:
+
+  - fix(loop): shorten a long prompt in the waiting row
+  - fix(loop): show the waiting row on one line in the terminal
+  - fix(loop): keep the waiting and stopped rows short
+  - fix(agents): let skills, loops, connectors and long model calls run on
+    credit
+  - feat(questions): a question can no longer approve an App write
+  - fix(agents): withhold private reasons from outside helper work
+  - fix(agents): keep private guidance with originating work
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/knapsack@0.6.7
+  - @fungi.computer/mycelium@0.6.38
+  - @fungi.computer/session-wire@0.0.86
+  - @fungi.computer/shiitake@0.30.0
+  - @fungi.computer/watchdog@0.4.5
+  - @fungi.computer/whistle@0.7.0
+
 ## 0.17.92
 
 ### Patch Changes

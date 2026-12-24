@@ -3,8 +3,8 @@ import { maximumReadBytes } from "@fungi.computer/knapsack/files-read";
 import { homeInstructionsLimit } from "./contract.js";
 
 /**
- * Shiitake accepts a prompt section of at most 8,192 bytes (and 65,536 across
- * all extensions), so a longer text is carried in consecutive sections.
+ * Shiitake accepts a prompt section of at most 8,192 bytes (and shortens
+ * or leaves out text past 65,536 across all extensions), so a longer text is carried in consecutive sections.
  */
 const maximumSectionBytes = 8_192;
 

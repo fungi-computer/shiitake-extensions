@@ -1,5 +1,36 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.18.2
+
+### Patch Changes
+
+- Changes since 0.18.1:
+
+  - fix(hub): stop waiting on a silent service and say which one
+  - fix: type and doc the shared owners the two hosts now call
+  - fix(loop): retry a refused tick and say why a tick failed
+  - fix(mycelium): parse log facts with a schema and keep caught causes
+  - fix(mycelium): keep failure words and keys out of operator logs
+  - fix: give oyster and the hub one owner where they behaved differently
+  - fix(shiitake-extensions): drop old migration notes from the README
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/almanac@0.2.5
+  - @fungi.computer/cairn@0.1.3
+  - @fungi.computer/knapsack@0.6.9
+  - @fungi.computer/mycelium@0.6.40
+  - @fungi.computer/session-wire@0.1.1
+  - @fungi.computer/shiitake@0.31.1
+  - @fungi.computer/watchdog@0.5.1
+  - @fungi.computer/whistle@0.7.1
+
 ## 0.18.1
 
 ### Patch Changes

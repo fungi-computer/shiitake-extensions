@@ -465,9 +465,7 @@ it("keeps a failed tick active and exposes its retry time and reason", async () 
     });
     if (firstFailure.status !== "running" || firstFailure.value === null)
       throw new Error("Retry state unavailable");
-    expect(firstFailure.value.loop.lastError).toBe(
-      "Loop work ended with outcome failed.",
-    );
+    expect(firstFailure.value.loop.lastError).toMatch(/internal error/iu);
   } finally {
     await host.dispose();
   }
@@ -704,7 +702,7 @@ it("explains that schedule_next only works inside this loop's own tick run", asy
   }
 });
 
-it("backs off every failed tick and caps retries at fifteen minutes", async () => {
+it("backs off every failed tick as a schedule does, to at most an hour", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   const startAt = Date.parse("2026-10-08T16:00:00Z");
   vi.setSystemTime(startAt);
@@ -731,8 +729,10 @@ it("backs off every failed tick and caps retries at fifteen minutes", async () =
       [3, 120_000],
       [4, 240_000],
       [5, 480_000],
-      [6, 900_000],
-      [7, 900_000],
+      [6, 960_000],
+      [7, 1_920_000],
+      [8, 3_600_000],
+      [9, 3_600_000],
     ];
     for (const [failures, delay] of backoffSteps) {
       dueAt += delay;
@@ -748,13 +748,11 @@ it("backs off every failed tick and caps retries at fifteen minutes", async () =
       });
       if (retry.status !== "running" || retry.value === null)
         throw new Error("Retry state unavailable");
-      expect(retry.value.loop.lastError).toBe(
-        "Loop work ended with outcome failed.",
-      );
+      expect(retry.value.loop.lastError).toMatch(/internal error/iu);
       vi.setSystemTime(dueAt);
       await host.drain();
     }
-    expect(attempts).toBe(8);
+    expect(attempts).toBe(10);
   } finally {
     await host.dispose();
   }
@@ -790,6 +788,83 @@ it("resets the failure count after the first successful retried tick", async () 
         },
       },
     });
+  } finally {
+    await host.dispose();
+  }
+});
+
+it("tries a tick again when the Session door refuses it", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-09-26T12:00:30Z"));
+  const reason = "This Agent's storage is almost full.";
+  let full = false;
+  const host = await openLoop({
+    admission: {
+      assertOpen: () => {
+        if (full) throw new ShiitakeError("store", "conflict", reason);
+      },
+    },
+  });
+  try {
+    await host.loop.call("startFixedInterval", {
+      prompt: "Check the kiln",
+      requestId: "refused",
+      expression: "0 * * * *",
+      timeZone: "UTC",
+    });
+    await host.drain();
+    full = true;
+    const due = Date.parse("2026-09-26T13:00:00Z");
+    vi.setSystemTime(due);
+    await host.drain();
+    expect(await host.view()).toMatchObject({
+      value: {
+        loop: {
+          state: "active",
+          consecutiveFailures: 1,
+          nextDueAt: due + 30_000,
+          lastError: reason,
+        },
+      },
+    });
+    full = false;
+    vi.setSystemTime(due + 30_000);
+    await host.drain();
+    expect(await host.userPrompts()).toBe(2);
+    expect(await host.view()).toMatchObject({
+      value: {
+        loop: { state: "active", consecutiveFailures: 0, lastError: null },
+      },
+    });
+  } finally {
+    await host.dispose();
+  }
+});
+
+it("names why a tick failed, without the provider's words", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const failed = fauxAssistantMessage("", {
+    stopReason: "error",
+    errorMessage: "401 sk-secret-key is not valid",
+  });
+  Object.assign(failed, {
+    modelFailure: {
+      provider: "faux",
+      cause: { code: "provider_rejected", status: 401 },
+    },
+  });
+  const host = await openLoop({ model: scriptedModel([failed]) });
+  try {
+    await host.loop.call("startSelfPaced", {
+      prompt: "Check the kiln",
+      requestId: "named-cause",
+    });
+    await host.drain();
+    const view = await host.view();
+    expect(JSON.stringify(view)).toContain(
+      "The model provider rejected the key for this model (401).",
+    );
+    expect(JSON.stringify(view)).not.toContain("sk-secret");
   } finally {
     await host.dispose();
   }
@@ -1318,7 +1393,7 @@ it.each([
     await host.close();
     // A claim whose process disappeared, with its recoveries used up.
     store.owner.sql.exec(
-      "UPDATE watchdog_jobs SET state = 'running', claim_token = 'gone', recovery_count = 2",
+      "UPDATE watchdog_jobs SET state = 'running', claim_token = 'gone', recovery_count = COALESCE(recovery_max, 0)",
     );
     host = await openLoop({}, grantAll([loopExtension]), store);
     try {

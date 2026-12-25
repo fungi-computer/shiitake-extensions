@@ -1,3 +1,4 @@
+import { backoffDelay, defaultRetryPolicy } from "@fungi.computer/almanac";
 import {
   CapabilityFailed,
   Mycelium,
@@ -348,6 +349,39 @@ function goOn(ctx: Context, loop: LoopRow, run: SettledRunV0) {
   });
 }
 
+/**
+ * A tick failed or was refused: the loop stays as it is and tries again after
+ * the same growing wait a refused schedule has. It never ends for this.
+ */
+function retryLater(ctx: Context, loop: LoopRow, lastError: string) {
+  return Effect.gen(function* () {
+    const consecutiveFailures = Math.min(
+      Number.MAX_SAFE_INTEGER,
+      loop.consecutiveFailures + 1,
+    );
+    const now = yield* Clock.currentTimeMillis;
+    const dueAt = now + backoffDelay(consecutiveFailures, defaultRetryPolicy);
+    const retry: LoopRow = {
+      ...loop,
+      requested: null,
+      reason: null,
+      nextDueAt: dueAt,
+      lastError,
+      consecutiveFailures,
+    };
+    // A paused loop keeps the instant; resume arms it.
+    if (loop.state === "paused") yield* commitLoop(ctx, retry);
+    else yield* arm(ctx, retry, dueAt);
+    yield* ctx.observe(loop.sessionId);
+  });
+}
+
+/** Why a run that did not complete did not, in words for the person. */
+function runFailure(run: SettledRunV0): string {
+  if (interruptedRun(run)) return "The last run was interrupted.";
+  return run.failureReason ?? `Loop work ended with outcome ${run.outcome}.`;
+}
+
 /** Apply one settled run to its Session's loop. */
 function settle(ctx: Context, run: SettledRunV0) {
   return Effect.gen(function* () {
@@ -386,28 +420,8 @@ function settle(ctx: Context, run: SettledRunV0) {
       });
       return yield* ctx.observe(loop.sessionId);
     }
-    if (run.outcome === "failed" || interruptedRun(run)) {
-      const consecutiveFailures = Math.min(
-        Number.MAX_SAFE_INTEGER,
-        loop.consecutiveFailures + 1,
-      );
-      const backoffExponent = Math.min(consecutiveFailures - 1, 5);
-      const delayMs = Math.min(15 * 60_000, 30_000 * 2 ** backoffExponent);
-      const now = yield* Clock.currentTimeMillis;
-      const dueAt = now + delayMs;
-      const retry: LoopRow = {
-        ...loop,
-        state: loop.state,
-        requested: null,
-        reason: null,
-        nextDueAt: dueAt,
-        lastError: `Loop work ended with outcome ${run.outcome}.`,
-        consecutiveFailures,
-      };
-      if (loop.state === "paused") yield* commitLoop(ctx, retry);
-      else yield* arm(ctx, retry, dueAt);
-      return yield* ctx.observe(loop.sessionId);
-    }
+    if (run.outcome === "failed" || interruptedRun(run))
+      return yield* retryLater(ctx, loop, runFailure(run));
     // Cancelling a paused loop's tick (Stop all pauses, then stops) keeps the
     // loop paused; resume runs the cancelled tick again.
     if (run.outcome === "cancelled" && loop.state === "paused") {
@@ -431,7 +445,7 @@ function settle(ctx: Context, run: SettledRunV0) {
         lastError:
           run.outcome === "completed"
             ? "Completed loop work has no exact terminal."
-            : `Loop work ended with outcome ${run.outcome}.`,
+            : runFailure(run),
         consecutiveFailures: loop.consecutiveFailures,
       });
       return yield* ctx.observe(loop.sessionId);
@@ -520,28 +534,27 @@ function fire(ctx: Context, sessionId: string, dueAt: number, now: number) {
         },
       }),
     );
-    // The Agent owner will pause this loop after flipping its archive flag.
-    // If this timer wins that short interval, keep the loop resumable instead
-    // of treating an intentional archive refusal as a permanent failed run.
-    if (Result.isFailure(admitted) && admitted.failure.reason === "archived") {
-      yield* arm(
-        ctx,
-        { ...loop, lastError: admitted.failure.message },
-        now + 30_000,
-      );
-      return yield* ctx.observe(sessionId);
-    }
-    if (Result.isFailure(admitted) || admitted.success._tag === "NotReady") {
+    // A deleted conversation is gone for good; nothing else ends the loop.
+    if (
+      Result.isFailure(admitted) &&
+      admitted.failure.reason === "session_absent"
+    ) {
       yield* commitLoop(ctx, {
         ...loop,
         state: "failed",
         nextDueAt: null,
-        lastError: Result.isFailure(admitted)
-          ? admitted.failure.message
-          : "Session did not accept the loop occurrence",
+        lastError: admitted.failure.message,
       });
       return yield* ctx.observe(sessionId);
     }
+    if (Result.isFailure(admitted) || admitted.success._tag === "NotReady")
+      return yield* retryLater(
+        ctx,
+        loop,
+        Result.isFailure(admitted)
+          ? admitted.failure.message
+          : "Session did not accept the loop occurrence",
+      );
     const next: LoopRow = {
       ...loop,
       commandId: admitted.success.commandId,

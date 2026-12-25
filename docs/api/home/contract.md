@@ -43,6 +43,25 @@ owner may save. Local enforced the same bound for its root AGENTS.md.
 
 ---
 
+### homeInstructionsLimitMs
+
+```ts
+const homeInstructionsLimitMs: object;
+```
+
+How long one owner read or save of AGENTS.md may take, on either host. The
+Computer sets no limit of its own, and a read may first wait 45 seconds for a
+Computer that is starting.
+
+#### Type Declaration
+
+| Name                              | Type     | Default value | Description              |
+| --------------------------------- | -------- | ------------- | ------------------------ |
+| <a id="property-read"></a> `read` | `number` | `60_000`      | A read, in milliseconds. |
+| <a id="property-save"></a> `save` | `number` | `30_000`      | A save, in milliseconds. |
+
+---
+
 ### homeContract
 
 ```ts
@@ -67,3 +86,31 @@ Human selection changes Agent state; no model operation exposes this command.
 | `commands.seed.output`                        | `Struct`\<\{ `seeded`: `Boolean`; \}\>                              | -             | Report whether seeding changed the recorded choice.        |
 | <a id="property-projection"></a> `projection` | `object`                                                            | -             | Recorded selection visible to clients, or no seeded state. |
 | `projection.schema`                           | `NullOr`\<`Struct`\<\{ `attachmentId`: `NullOr`\<`String`\>; \}\>\> | -             | Decoder for the optional Home state.                       |
+
+## Functions
+
+### withinHomeInstructionsLimit()
+
+```ts
+function withinHomeInstructionsLimit<T>(milliseconds, run): Promise<T>;
+```
+
+One read or save of AGENTS.md under its limit, rejecting with a `TimeoutError`.
+It ends the wait itself: a call into the Computer does not stop on a signal.
+
+#### Type Parameters
+
+| Type Parameter |
+| -------------- |
+| `T`            |
+
+#### Parameters
+
+| Parameter      | Type                          |
+| -------------- | ----------------------------- |
+| `milliseconds` | `number`                      |
+| `run`          | (`limit`) => `Promise`\<`T`\> |
+
+#### Returns
+
+`Promise`\<`T`\>

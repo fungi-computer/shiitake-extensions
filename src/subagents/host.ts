@@ -15,6 +15,8 @@ import { catalog, done } from "../internal/catalog.js";
 import { advanceAnswerFlow } from "../question/answer-flow.js";
 import { AskProjection, questionContract } from "../question/contract.js";
 import type { WhistleCatalogStepV1 } from "@fungi.computer/whistle/catalog";
+import { describeFailureChain } from "@fungi.computer/mycelium/sandbox-failure";
+import * as Redacted from "effect/Redacted";
 import type { Answers } from "../question/contract.js";
 import {
   maximumSubagents,
@@ -211,7 +213,9 @@ async function status(
     }
   } catch (cause) {
     // The row shows unavailable; the operator log keeps why.
-    Effect.runFork(Effect.logWarning("subagents.status", cause));
+    Effect.runFork(
+      Effect.logWarning("subagents.status", describeFailureChain(cause)),
+    );
     return { ...base, state: "unavailable" };
   }
 }
@@ -359,7 +363,13 @@ function createRoster(
       entry.value = value;
       if (!lifetime.signal.aborted && changed) await publish(sessionId);
     } catch (cause) {
-      Effect.runFork(Effect.logError("subagents.refresh", cause));
+      Effect.runFork(
+        Effect.logError(
+          "subagents.refresh",
+          Redacted.make(cause),
+          describeFailureChain(cause),
+        ),
+      );
     } finally {
       entry.refreshedAt = Date.now();
       entry.refreshing = false;
@@ -466,7 +476,9 @@ function createRoster(
         if (entry !== undefined && !entry.refreshing)
           await refresh(sessionId, entry);
       })().catch((cause: unknown) => {
-        Effect.runFork(Effect.logError("subagents.answer", cause));
+        Effect.runFork(
+          Effect.logError("subagents.answer", describeFailureChain(cause)),
+        );
         unsent?.set(target.askId, answerFailure(cause));
         return publish(sessionId);
       });

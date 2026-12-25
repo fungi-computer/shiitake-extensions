@@ -1,3 +1,4 @@
+import { answerWithin, NoAnswerError } from "@fungi.computer/cairn/deadline";
 import { Knapsack, type FilesPort } from "@fungi.computer/knapsack";
 import {
   defineCollection,
@@ -17,6 +18,9 @@ import {
   loadHomeInstructions,
 } from "./instructions.js";
 import { homeFilesRouting } from "./routing.js";
+
+/** Past the 45 seconds a read may wait for a Computer that is starting. */
+const instructionsLimitMs = 60_000;
 
 /** Already-scoped authority supplied by the host, never constructed by Home. */
 export type HomeComputer = Readonly<{
@@ -139,14 +143,36 @@ export function homeExtension(options: {
         }).tools;
         // Home's files are read once for this run, after the state transaction.
         await options.computers.chosen?.(selected, run);
-        return loadHomeInstructions({
-          port: selected.port,
-          executionId: `home-instructions/${run.workId}`,
-          signal: new AbortController().signal,
-        }).then((text) => {
-          if (text !== null) instructions.set(run, text);
-          return tools;
-        });
+        // A Computer that does not answer must not hold the run for ever.
+        return answerWithin(
+          {
+            service: "The Home Computer",
+            ms: instructionsLimitMs,
+            note: "Its AGENTS.md was not read for this run.",
+          },
+          (signal) =>
+            loadHomeInstructions({
+              port: selected.port,
+              executionId: `home-instructions/${run.workId}`,
+              signal,
+            }),
+        ).then(
+          (text) => {
+            if (text !== null) instructions.set(run, text);
+            return tools;
+          },
+          (cause: unknown) => {
+            if (!(cause instanceof NoAnswerError)) throw cause;
+            prompts.set(
+              run,
+              `${prompts.get(run) ?? ""}\n${cause.message}`.slice(
+                0,
+                ctx.config.promptLimit,
+              ),
+            );
+            return tools;
+          },
+        );
       },
       prompt: (_ctx, run) => {
         const pieces = instructions.get(run) ?? [];

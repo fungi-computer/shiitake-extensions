@@ -162,7 +162,7 @@ text, never a discriminator. Only blocked/stalled goals emit `goal-blocked` or
 `goal-stalled` attention, kept out of the main inbox with `inbox: false`.
 Questions and these two Goal kinds ask for a person in Herdr activity;
 person-paused, cancelled and failed goals do not. The current Goal state is
-version 7. Superseded preview Goal rows are not migrated to this representation.
+version 7.
 
 Loop tools are offered in every run. `loop.get`, `loop.start` and `loop.stop`
 work from any run of the Session, and the model may start a loop itself.
@@ -362,7 +362,6 @@ Run `pnpm run build`, `pnpm run pack` and `pnpm run stranger` in this package.
 The maintained stranger proof installs only package tarballs into a fresh npm
 consumer, checks the exact shipped files, runs the public runtime fixture and
 compiles every JavaScript entrypoint with strict NodeNext and no library-check
-skip. This qualification does not publish npm releases or push a repository
-split.
+skip.
 
 MIT. See [LICENSE](LICENSE).

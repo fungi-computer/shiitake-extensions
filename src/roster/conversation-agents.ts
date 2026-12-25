@@ -4,6 +4,8 @@ import {
   type AgentControlDirectory,
 } from "@fungi.computer/shiitake/agent-control";
 import type { CapabilitySource } from "@fungi.computer/mycelium";
+import { describeFailureChain } from "@fungi.computer/mycelium/sandbox-failure";
+import * as Redacted from "effect/Redacted";
 import type { SqliteRow } from "@fungi.computer/shiitake";
 import {
   bindSessionExtension,
@@ -238,7 +240,11 @@ export function createConversationAgents(
           } catch (cause) {
             // The host's store was closed; no orphan poller may keep using it.
             Effect.runFork(
-              Effect.logError("subagents.command-store-read", cause),
+              Effect.logError(
+                "subagents.command-store-read",
+                Redacted.make(cause),
+                describeFailureChain(cause),
+              ),
             );
             polling.delete(commandId);
             return;
@@ -284,7 +290,13 @@ export function createConversationAgents(
             }
           } catch (cause) {
             // An unreadable child is not proof of live work; do not hold the guard.
-            Effect.runFork(Effect.logError("subagents.command-status", cause));
+            Effect.runFork(
+              Effect.logError(
+                "subagents.command-status",
+                Redacted.make(cause),
+                describeFailureChain(cause),
+              ),
+            );
             try {
               sql().exec(
                 "DELETE FROM oyster_delegated_commands WHERE command_id = ?",
@@ -293,7 +305,11 @@ export function createConversationAgents(
             } catch (closed) {
               // Host teardown closed storage while the remote read was pending.
               Effect.runFork(
-                Effect.logError("subagents.command-store-closed", closed),
+                Effect.logError(
+                  "subagents.command-store-closed",
+                  Redacted.make(closed),
+                  describeFailureChain(closed),
+                ),
               );
             }
             polling.delete(commandId);

@@ -1,5 +1,6 @@
 import { nanoid } from "@fungi.computer/cairn";
 import { Mycelium, type InvocationContext } from "@fungi.computer/mycelium";
+import { describeFailureChain } from "@fungi.computer/mycelium/sandbox-failure";
 import {
   defineCollection,
   defineExtension,
@@ -1581,7 +1582,10 @@ export function questionExtensionFor(
                 )
                 .pipe(
                   Effect.catch((cause) =>
-                    Effect.logWarning("question.start", cause),
+                    Effect.logWarning(
+                      "question.start",
+                      describeFailureChain(cause),
+                    ),
                   ),
                 ),
             ),

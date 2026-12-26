@@ -1,5 +1,18 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.18.3
+
+### Patch Changes
+
+- Changes since 0.18.2:
+
+  - fix(shiitake-extensions): keep released clients able to open a long question
+  - fix(shiitake-extensions): show a long question as the card's title
+
+- @fungi.computer/knapsack@0.6.10
+  - @fungi.computer/session-wire@0.1.2
+  - @fungi.computer/shiitake@0.31.2
+
 ## 0.18.2
 
 ### Patch Changes

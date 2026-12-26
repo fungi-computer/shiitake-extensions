@@ -2,13 +2,13 @@ import type { WhistleCatalogStepV1 } from "@fungi.computer/whistle/catalog";
 import { ExtensionCommandError } from "@fungi.computer/shiitake/extensions";
 import * as Effect from "effect/Effect";
 import { ask, done, freshRequestId } from "../internal/catalog.js";
-import { titleLimit } from "../internal/headline.js";
 import {
   type ClosedStatus,
   type Answers,
   type AnswerFlowInput,
   type Question,
 } from "./contract.js";
+import { titleLimit } from "../internal/headline.js";
 import type * as Schema from "effect/Schema";
 
 /** Drafts travel in catalog arguments; only an owner's answer commits them. */
@@ -45,17 +45,20 @@ function decisionAnswer(
 }
 
 /**
- * The Agent's own words are the title only when they fit one; a longer
- * question gets a plain title and sits in the body, whole in the details.
+ * A prompt's `message` is at most a title's length, and released clients refuse
+ * a longer one. A longer question travels whole in `summary` under its header,
+ * and a decision view draws it as the title.
  */
-function questionHeading(question: Question) {
-  const text = question.question.replace(/\s+/gu, " ").trim();
-  if (text.length <= titleLimit) return { message: text };
-  return {
-    message: "The Agent has a question",
-    body: question.question.slice(0, 4_000),
-    details: [{ label: "Question", value: question.question.slice(0, 4_000) }],
-  };
+function questionHeading(question: Question, index: number, total: number) {
+  const text = question.question.trim();
+  const position =
+    total > 1 ? `Question ${String(index + 1)} of ${String(total)}` : undefined;
+  if (text.length > titleLimit)
+    return { message: position ?? question.header, summary: text };
+  // Only present fields travel: the wire is JSON, which has no undefined.
+  return position === undefined
+    ? { message: text }
+    : { message: text, summary: position };
 }
 
 function promptQuestion(
@@ -65,7 +68,7 @@ function promptQuestion(
 ) {
   const prompt = {
     type: "decision" as const,
-    ...questionHeading(nextQuestion),
+    ...questionHeading(nextQuestion, next.index, total),
     options: nextQuestion.options.map((option) => ({
       value: option.label,
       label: option.label,
@@ -77,16 +80,8 @@ function promptQuestion(
       maxLength: 4_000,
     },
   };
-  // Only present fields travel: the wire is JSON, which has no undefined.
-  const numbered =
-    total > 1
-      ? {
-          ...prompt,
-          summary: `Question ${String(next.index + 1)} of ${String(total)}`,
-        }
-      : prompt;
   return ask(
-    nextQuestion.multiple === true ? { ...numbered, multiple: true } : numbered,
+    nextQuestion.multiple === true ? { ...prompt, multiple: true } : prompt,
     { stage: "decision", ...next },
     "answer",
   );

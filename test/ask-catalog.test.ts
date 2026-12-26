@@ -200,7 +200,7 @@ it.each([
   },
 );
 
-it("a long Agent question gets a plain title and sits in the body", async () => {
+it("a long Agent question travels whole under its header, as released clients read it", async () => {
   const long = `Which of these storage engines should hold the notes, given that they must survive a restart and be searchable? ${"Think about it. ".repeat(20)}`;
   const fixture = await questionHost({
     mode: "continue",
@@ -223,10 +223,21 @@ it("a long Agent question gets a plain title and sits in the body", async () => 
     ]);
     expect(prompts[0]).toMatchObject({
       type: "decision",
-      message: "The Agent has a question",
-      body: long,
-      details: [{ label: "Question", value: long }],
+      message: "Storage",
+      summary: long.trim(),
     });
+    // Clients released before this one decode strictly and cap a title at 60.
+    const [sent] = prompts;
+    if (sent?.type !== "decision") throw new Error("Expected a decision");
+    expect(sent.message.length).toBeLessThanOrEqual(60);
+    expect(
+      Object.keys(sent).filter(
+        (key) =>
+          !["type", "message", "summary", "options", "other"].includes(key),
+      ),
+    ).toEqual([]);
+    expect(prompts[0]).not.toHaveProperty("body");
+    expect(prompts[0]).not.toHaveProperty("details");
   } finally {
     await fixture.host.close();
     fixture.store.close();

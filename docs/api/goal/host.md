@@ -8,6 +8,21 @@
 
 # goal/host
 
+## Type Aliases
+
+### HostGoal
+
+```ts
+type HostGoal = Readonly<{
+  objective: string;
+  label: string;
+  owed: (sessionId) => Effect.Effect<boolean>;
+}>;
+```
+
+A goal the host keeps in front of a Session that still owes it something, so it
+never rests on the model remembering to create one.
+
 ## Variables
 
 ### goalCatalog
@@ -33,7 +48,11 @@ Ordinary roster when no created-Agent directory is available.
 ### goalExtensionFor()
 
 ```ts
-function goalExtensionFor(subagents?, beforeComplete?): RosteredExtensionV0;
+function goalExtensionFor(
+  subagents?,
+  beforeComplete?,
+  hostGoal?,
+): RosteredExtensionV0;
 ```
 
 Botanical's Session goal; hosts with created-Agent facts include them in
@@ -45,6 +64,7 @@ progress.
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | `subagents?`      | `Readonly`\<\{ `hasLiveChildCommand`: (`sessionId`) => `boolean`; `read`: (`sessionId`, `limit`) => `Promise`\<`Readonly`\<\{ `agents`: readonly `Readonly`\<\{ `agentId`: `string`; `name`: `string`; `sessionId`: ... \| ...; \}\>[]; `more`: `number`; \}\>\>; `open`: (`agentId`, `signal`) => `Promise`\<`Readonly`\<\{ `agent`: [`SubagentAgent`](../subagents/host.md#subagentagent); `release`: () => `Promise`\<`void`\>; \}\>\>; \}\> | -                                                                      |
 | `beforeComplete?` | (`sessionId`) => `Effect`\<`void`, `ExtensionCommandError`\>                                                                                                                                                                                                                                                                                                                                                                                    | Host admission that must settle before a model may request completion. |
+| `hostGoal?`       | `Readonly`\<\{ `objective`: `string`; `label`: `string`; `owed`: (`sessionId`) => `Effect`\<`boolean`\>; \}\>                                                                                                                                                                                                                                                                                                                                   | The goal the host arms for a Session that owes it.                     |
 
 #### Returns
 

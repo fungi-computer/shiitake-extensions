@@ -47,6 +47,7 @@ import {
   goalLabelLimit,
   Objective,
 } from "./contract.js";
+import { questionContract } from "../question/contract.js";
 import type { SubagentSource } from "../subagents/host.js";
 import {
   clearConfirmation,
@@ -105,6 +106,22 @@ const config = {
     "Session goal tools: goal.create_goal, goal.get_goal, goal.update_goal. " +
     rules,
 } as const;
+
+/**
+ * A goal the host keeps in front of a Session that still owes it something,
+ * so it never rests on the model remembering to create one.
+ */
+export type HostGoal = Readonly<{
+  /** What the goal asks for; a person reads it in the chat and the footer. */
+  objective: string;
+  /** The footer's short name for it. */
+  label: string;
+  /**
+   * Whether this Session still owes it, read outside any write. A Session that
+   * cannot be checked answers false; its next settled turn asks again.
+   */
+  owed: (sessionId: string) => Effect.Effect<boolean>;
+}>;
 
 const promptEncoder = new TextEncoder();
 const promptDecoder = new TextDecoder();
@@ -214,6 +231,28 @@ function commitGoal(ctx: Context, row: GoalRow) {
           ),
         );
     else yield* ctx.attention.clear(row.sessionId, "paused-goal");
+  });
+}
+
+/**
+ * Park an active goal behind a child command or a person's decision, and look
+ * again later: what it waits on can close without any turn settling.
+ */
+function holdGoal(ctx: Context, goal: GoalRow) {
+  return Effect.gen(function* () {
+    yield* commitGoal(ctx, { ...goal, waiting: null });
+    const now = yield* Clock.currentTimeMillis;
+    yield* ctx.attention.set(goal.sessionId, {
+      id: "waiting-goal",
+      kind: "goal-waiting",
+      inbox: false,
+      summary: `${ctx.config.waitingSummary}: ${goal.objective}`.slice(0, 200),
+      since: now,
+    });
+    yield* ctx.timers.set(
+      waitTimerKey(goal.sessionId),
+      now + ctx.config.waitCheckMs,
+    );
   });
 }
 
@@ -363,10 +402,15 @@ function continueIfIdle(ctx: Context, goal: GoalRow, requestId: string) {
  * settles here like any other, so the goal keeps going. An achieved goal
  * finishes and leaves the current slot.
  */
-function settle(ctx: Context, run: SettledRunV0, subagents?: SubagentSource) {
+function settle(
+  ctx: Context,
+  run: SettledRunV0,
+  subagents?: SubagentSource,
+  hostGoal?: HostGoal,
+) {
   return Effect.gen(function* () {
     const found = yield* ctx.state.goals.get(run.sessionId);
-    if (Option.isNone(found)) return;
+    if (Option.isNone(found)) return yield* askHostLater(ctx, run, hostGoal);
     const goal = found.value;
     if (run.outcome !== "completed") {
       const tracked = run.workId === goal.trackedWorkId;
@@ -495,22 +539,7 @@ function settle(ctx: Context, run: SettledRunV0, subagents?: SubagentSource) {
     else if (goal.state === "active" && waitingForChild) {
       // Keep the goal parked after any turn, including independent person work.
       // Recheck its external dependency without scheduling another model turn.
-      yield* commitGoal(ctx, { ...tracked, waiting: null });
-      const now = yield* Clock.currentTimeMillis;
-      yield* ctx.attention.set(run.sessionId, {
-        id: "waiting-goal",
-        kind: "goal-waiting",
-        inbox: false,
-        summary: `${ctx.config.waitingSummary}: ${tracked.objective}`.slice(
-          0,
-          200,
-        ),
-        since: now,
-      });
-      yield* ctx.timers.set(
-        waitTimerKey(run.sessionId),
-        now + ctx.config.waitCheckMs,
-      );
+      yield* holdGoal(ctx, tracked);
     } else if (goal.state === "active")
       yield* commitGoal(
         ctx,
@@ -518,6 +547,121 @@ function settle(ctx: Context, run: SettledRunV0, subagents?: SubagentSource) {
       );
     else yield* commitGoal(ctx, tracked);
     yield* ctx.observe(run.sessionId);
+  });
+}
+
+const hostTimerPrefix = "host:";
+/** The longest timer key the host door takes. */
+const timerKeyLimit = 256;
+
+/**
+ * After a turn that finished with no goal, ask the host outside this write
+ * whether the Session owes one. A Session that ever had a goal is left alone:
+ * it was achieved, or a person cleared it.
+ */
+function askHostLater(
+  ctx: Context,
+  run: SettledRunV0,
+  hostGoal: HostGoal | undefined,
+) {
+  return Effect.gen(function* () {
+    const key = `${hostTimerPrefix}${run.workId}\n${run.sessionId}`;
+    if (
+      hostGoal === undefined ||
+      run.outcome !== "completed" ||
+      run.terminal !== "completed" ||
+      key.length > timerKeyLimit ||
+      Option.isSome(yield* ctx.state.endings.get(run.sessionId))
+    )
+      return;
+    yield* ctx.timers.set(key, yield* Clock.currentTimeMillis);
+  });
+}
+
+const decodeQuestions = Schema.decodeUnknownOption(
+  questionContract.projection.schema,
+);
+
+/**
+ * Whether the person turned every card away and took none, read from the
+ * question extension's own projection. A goal would then nag them.
+ */
+function turnedAway(ctx: Context, sessionId: string) {
+  return ctx.peerProjection(questionContract.id, sessionId).pipe(
+    Effect.map((slot) =>
+      Option.match(Option.flatMap(slot, decodeQuestions), {
+        onNone: () => false,
+        onSome: ({ asks, closed = [] }) =>
+          asks.length === 0 &&
+          closed.length > 0 &&
+          closed.every(({ status }) => status !== "answered"),
+      }),
+    ),
+  );
+}
+
+/** Create the host's goal from the settled turn that left the Session without one. */
+function armHostGoal(
+  ctx: Context,
+  sessionId: string,
+  workId: string,
+  hostGoal: HostGoal,
+  subagents: SubagentSource | undefined,
+) {
+  return Effect.gen(function* () {
+    if (
+      Option.isSome(yield* ctx.state.goals.get(sessionId)) ||
+      Option.isSome(yield* ctx.state.endings.get(sessionId)) ||
+      (yield* turnedAway(ctx, sessionId))
+    )
+      return;
+    const armed: GoalRow = {
+      sessionId,
+      objective: hostGoal.objective,
+      label: hostGoal.label,
+      state: "active",
+      startedAt: yield* Clock.currentTimeMillis,
+      pending: null,
+      stalledTurns: 0,
+      revision: `run:${workId}`,
+      revisionRequestId: `run:${workId}`,
+      trackedWorkId: workId,
+      causalWorkId: workId,
+      pauseCause: null,
+      waiting: null,
+      successor: null,
+      successorLabel: null,
+    };
+    // A card or approval a person has yet to answer holds it until then.
+    const held =
+      subagents?.hasLiveChildCommand(sessionId) === true ||
+      (yield* ctx.attention.awaitsDecision(sessionId));
+    if (held) yield* holdGoal(ctx, armed);
+    else
+      yield* commitGoal(
+        ctx,
+        yield* continueIfIdle(ctx, armed, `goal-host:${workId}`),
+      );
+    yield* ctx.observe(sessionId);
+  });
+}
+
+/** Read what a fired timer needs from outside, then act in one write. */
+function prepareTimer(
+  ctx: Context,
+  timer: FiredTimerV0,
+  subagents: SubagentSource | undefined,
+  hostGoal: HostGoal | undefined,
+) {
+  return Effect.gen(function* () {
+    if (!timer.key.startsWith(hostTimerPrefix))
+      return recheckWaiting(ctx, timer, subagents);
+    const [workId = "", sessionId = ""] = timer.key
+      .slice(hostTimerPrefix.length)
+      .split("\n");
+    if (hostGoal === undefined || !(yield* hostGoal.owed(sessionId)))
+      return Effect.void;
+    return armHostGoal(ctx, sessionId, workId, hostGoal, subagents);
   });
 }
 
@@ -1269,6 +1413,8 @@ export function goalExtensionFor(
   beforeComplete?: (
     sessionId: string,
   ) => Effect.Effect<void, ExtensionCommandError>,
+  /** The goal the host arms for a Session that owes it. */
+  hostGoal?: HostGoal,
 ): RosteredExtensionV0 {
   return (
     defineExtension({
@@ -1345,10 +1491,15 @@ export function goalExtensionFor(
         },
         hooks: {
           onSettled: (ctx, page) =>
-            Effect.forEach(page, (run) => settle(ctx, run, subagents), {
-              discard: true,
-            }),
-          onTimer: (ctx, timer) => recheckWaiting(ctx, timer, subagents),
+            Effect.forEach(
+              page,
+              (run) => settle(ctx, run, subagents, hostGoal),
+              { discard: true },
+            ),
+          onTimer: {
+            prepare: (ctx, timer) =>
+              prepareTimer(ctx, timer, subagents, hostGoal),
+          },
         },
         tools: (ctx, { sessionId, workId }) =>
           ctx.state.goals

@@ -1,5 +1,17 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.18.4
+
+### Patch Changes
+
+- Changes since 0.18.3:
+
+  - fix(hub): recheck a held setup goal and let a later chat arm its own
+  - fix(hub): keep the approved setup goal words and document the host goal
+  - fix(hub): arm the setup goal in the host, not in the model's card code
+
+- @fungi.computer/shiitake@0.31.3
+
 ## 0.18.3
 
 ### Patch Changes

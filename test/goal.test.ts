@@ -3409,3 +3409,224 @@ it("exhausted supplier rate-limit retries pause an active goal until a person re
     vi.useRealTimers();
   }
 });
+
+/**
+ * A setup Session whose model shows the opening card and never touches a goal.
+ * The host owes it one until the completion receipt is saved.
+ */
+async function openSetupTurn(script: readonly FauxResponse[]) {
+  const store = sqliteOwner();
+  const receipt = { saved: false };
+  const refusals: string[] = [];
+  const owed = () => Effect.sync(() => !receipt.saved);
+  const beforeComplete = () =>
+    receipt.saved
+      ? Effect.void
+      : Effect.fail(
+          new ExtensionCommandError({
+            reason: "conflict",
+            message: "Setup completion is still pending.",
+          }),
+        );
+  const host = await openAgent(
+    store.owner,
+    grantAll([
+      goalExtensionFor(undefined, beforeComplete, {
+        objective: "Finish setup",
+        label: "Setup",
+        owed,
+      }),
+      questionExtension,
+    ]),
+    {
+      model: scriptedModel(script),
+      tools: {
+        modules: [],
+        sources: [],
+        sandbox: fromTypedSandbox({
+          execute: async ({ bindings, code }) => {
+            if (code === "card") {
+              const ask = bindings.question?.ask;
+              if (ask === undefined) throw new Error("question is missing");
+              return ask({ questions });
+            }
+            if (code === "receipt") receipt.saved = true;
+            const update = bindings.goal?.update_goal;
+            if (update === undefined) throw new Error("goal tools are missing");
+            return update({ status: "complete", reason: "Done" }).catch(
+              (cause: unknown) => {
+                refusals.push(cause instanceof Error ? cause.message : "?");
+                return null;
+              },
+            );
+          },
+        }),
+      },
+    },
+  );
+  const session = host.session("setup");
+  const goal = bindSessionExtension(session, goalContract);
+  return {
+    ...host,
+    session,
+    goal,
+    refusals,
+    view: async () => goal.view(await session.read()),
+    send: (text: string, requestId: string) =>
+      Effect.runPromise(
+        host.agent
+          .session("setup")
+          .send(text, { requestId, delivery: "followUp" }),
+      ),
+    /** Wait for the live card, then close it the way a person does. */
+    reply: async (kind: "answer" | "decline") => {
+      const running = host.drain();
+      await expect
+        .poll(async () => (await session.read()).attention.length)
+        .toBe(1);
+      const askId = (await session.read()).attention[0]?.id;
+      if (askId === undefined) throw new Error("Missing card");
+      const question = session.extension("botanical-session-question");
+      await (kind === "answer"
+        ? question.call("answer", {
+            askId,
+            requestId: "pick",
+            answers: { storage: { selected: ["SQLite"] } },
+          })
+        : question.call("decline", { askId, requestId: "pick" }));
+      await running;
+      await host.drain();
+    },
+    dispose: async () => {
+      await host.close();
+      store.close();
+    },
+  };
+}
+
+const execute = (code: string) =>
+  fauxAssistantMessage(fauxToolCall("execute", { code }), {
+    stopReason: "toolUse",
+  });
+
+it("arms the host's goal when the model never does, and ends it only on the completion receipt", async () => {
+  const host = await openSetupTurn([
+    execute("card"),
+    fauxAssistantMessage("Here is your first thing."),
+    execute("complete"),
+    fauxAssistantMessage("Not yet."),
+    execute("receipt"),
+    fauxAssistantMessage("That's you set up."),
+  ]);
+  try {
+    await host.send("What can we make?", "opener");
+    await host.reply("answer");
+    expect(host.refusals).toEqual([
+      expect.stringContaining("Setup completion is still pending."),
+    ]);
+    expect(await host.view()).toMatchObject({
+      value: {
+        goal: null,
+        ended: [{ label: "Setup", outcome: "achieved" }],
+      },
+    });
+    expect(
+      (await host.session.read()).messages
+        .map(({ value }) => value)
+        .filter((value) => value.role === "user")
+        .map((value) => value.content),
+    ).toEqual([
+      "What can we make?",
+      "Goal turn · Finish setup",
+      "Goal turn · Finish setup",
+    ]);
+  } finally {
+    await host.dispose();
+  }
+});
+
+it("arms no goal for a dismissed card", async () => {
+  const host = await openSetupTurn([
+    execute("card"),
+    fauxAssistantMessage("No problem."),
+  ]);
+  try {
+    await host.send("What can we make?", "opener");
+    await host.reply("decline");
+    expect(await host.view()).toEqual({ status: "running", value: null });
+  } finally {
+    await host.dispose();
+  }
+});
+
+it("holds the host's goal while a person has yet to decide, and never re-arms a cleared one", async () => {
+  const host = await openSetupTurn([
+    fauxAssistantMessage("Waiting on you."),
+    fauxAssistantMessage("Sure."),
+  ]);
+  try {
+    await host.send("What can we make?", "opener");
+    await host.session.extension("botanical-session-question").call(
+      "holdApproval",
+      {
+        approvalId: "a1",
+        summary: "Publish a page",
+        expiresAt: Date.now() + 60_000_000,
+      },
+      { agentId: hubApprovalCaller, sessionId: "setup" },
+    );
+    await host.reconcile();
+    await host.reconcile();
+    const held = await host.session.read();
+    expect(await host.view()).toMatchObject({
+      value: { goal: { label: "Setup", state: "active" } },
+    });
+    expect(held.pending.prompts).toHaveLength(0);
+    await host.goal.call("clear", {});
+    await host.send("Never mind", "later");
+    await host.drain();
+    expect(await host.view()).toMatchObject({
+      value: { goal: null, ended: [{ outcome: "cleared" }] },
+    });
+  } finally {
+    await host.dispose();
+  }
+});
+
+it("comes back to the host's goal when what held it closes without a turn", async () => {
+  const startAt = Date.parse("2026-10-26T12:00:00.000Z");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(startAt);
+  const host = await openSetupTurn([
+    fauxAssistantMessage("Waiting on you."),
+    fauxAssistantMessage("Back to setup."),
+  ]);
+  try {
+    await host.send("What can we make?", "opener");
+    const question = host.session.extension("botanical-session-question");
+    const hub = { agentId: hubApprovalCaller, sessionId: "setup" };
+    await question.call(
+      "holdApproval",
+      {
+        approvalId: "a1",
+        summary: "Publish a page",
+        expiresAt: startAt + 86_400_000,
+      },
+      hub,
+    );
+    await host.drain();
+    expect((await host.session.read()).attention).toContainEqual(
+      expect.objectContaining({ kind: "goal-waiting" }),
+    );
+    // Expired or withdrawn: the hold lifts and no turn follows.
+    await question.call("releaseApproval", { approvalId: "a1" }, hub);
+    vi.setSystemTime(startAt + 6 * 60 * 60_000);
+    await host.drain();
+    expect(
+      (await host.session.read()).messages.map(({ value }) => value.content),
+    ).toContain("Goal turn · Finish setup");
+  } finally {
+    await host.dispose();
+    vi.useRealTimers();
+  }
+});

@@ -101,6 +101,33 @@ it("R2 footer: an agent-started goal shows the same status line as a person-star
   expect(agent.panel).toEqual(person.panel);
 });
 
+it("draws nothing for the host's setup goal, live, paused or finished, and everything for a goal that only shares its name", () => {
+  const paused = {
+    state: "paused",
+    pauseCause: { kind: "stalled", detail: "Nobody answered" },
+  } as const;
+  const finished: EndedGoal = {
+    sequence: 1,
+    objective: "Finish setup",
+    label: "Setup",
+    outcome: "achieved",
+    reason: "Done",
+    endedAt: startedAt,
+    afterSequence: 30,
+  };
+  const named: Goal = { ...live, label: "Setup" };
+  for (const state of [{}, paused]) {
+    const hidden = contribution({ ...named, ...state, kind: "setup" }, [
+      { ...finished, kind: "setup" },
+    ]);
+    expect(hidden.panel).toEqual([]);
+    expect(hidden.timeline.cells).toEqual([]);
+    const drawn = contribution({ ...named, ...state }, [finished]);
+    expect(drawn.panel).toHaveLength(1);
+    expect(drawn.timeline.cells).toHaveLength(1);
+  }
+});
+
 it("R2 footer: a paused goal says 'Goal paused' and why, on the line itself, with a Resume control", () => {
   const result = contribution({
     ...live,

@@ -84,6 +84,7 @@ function endedCell(
 /**
  * Product copy and controls belong to Goal; every host renders plain rows.
  * The footer shows only a live or paused goal; finished goals are chat lines.
+ * The host's setup goal shows as neither: a first conversation looks like one.
  */
 export default defineClientEntry(goalContract, {
   promptPresentation: "footer",
@@ -98,8 +99,11 @@ export default defineClientEntry(goalContract, {
     const { goal, ended, omitted } = view.value;
     return {
       chips: [],
-      panel: goal === null ? [] : [currentRow(goal)],
-      timeline: { cells: ended.map(endedCell), omitted },
+      panel: goal === null || goal.kind === "setup" ? [] : [currentRow(goal)],
+      timeline: {
+        cells: ended.filter(({ kind }) => kind !== "setup").map(endedCell),
+        omitted,
+      },
       waiting: null,
     };
   },

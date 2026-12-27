@@ -1,6 +1,6 @@
 {
   "name": "@fungi.computer/shiitake-extensions",
-  "version": "0.18.7",
+  "version": "0.19.0",
   "author": "Levi <levi@technomancy.dev>",
   "private": false,
   "description": "Botanical's product Shiitake extensions: goal, loop and Almanac on the generic extension surface",
@@ -138,16 +138,16 @@
   "dependencies": {
     "@fungi.computer/almanac": "0.2.5",
     "@fungi.computer/cairn": "0.1.3",
-    "@fungi.computer/knapsack": "0.6.13",
-    "@fungi.computer/mycelium": "0.6.40",
-    "@fungi.computer/shiitake": "0.32.0",
+    "@fungi.computer/knapsack": "0.6.14",
+    "@fungi.computer/mycelium": "0.6.41",
+    "@fungi.computer/shiitake": "0.33.0",
     "@fungi.computer/watchdog": "0.5.1",
     "@fungi.computer/whistle": "0.8.0",
     "effect": "4.0.2",
     "yaml": "2.9.0",
     "zod": "4.4.3",
-    "@fungi.computer/gills": "0.4.2",
-    "@fungi.computer/session-wire": "0.1.5"
+    "@fungi.computer/gills": "0.4.3",
+    "@fungi.computer/session-wire": "0.2.0"
   },
   "devDependencies": {
     "@earendil-works/pi-ai": "1.11.0",

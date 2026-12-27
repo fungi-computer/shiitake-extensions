@@ -136,10 +136,7 @@ export function homeExtension(options: {
         prompts.set(run, prompt.slice(0, ctx.config.promptLimit));
         if (selected === undefined) return null;
         const tools = Knapsack.files({
-          port: homeFilesRouting(
-            new Map(computers.map(({ name, port }) => [name, port])),
-            selected.port,
-          ),
+          port: homeFilesRouting(computers, selected.port),
         }).tools;
         // Home's files are read once for this run, after the state transaction.
         await options.computers.chosen?.(selected, run);

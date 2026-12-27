@@ -29,7 +29,11 @@ import { goalContract } from "../src/goal/contract.js";
 import { planContract } from "../src/plan/contract.js";
 import { planExtension } from "../src/plan/host.js";
 import { questions } from "./fixtures/ask.js";
-import { goalExtension, goalExtensionFor } from "../src/goal/host.js";
+import {
+  goalExtension,
+  goalExtensionFor,
+  type UnattendedGoalTurn,
+} from "../src/goal/host.js";
 import type { SubagentSource } from "../src/subagents/host.js";
 import { grantAll, openAgent, sqliteOwner } from "./fixtures/host.js";
 
@@ -2431,6 +2435,102 @@ it("goal.wait suppresses continuation and stall until another run settles", asyn
   }
 });
 
+/** A goal that asks to wait five minutes, with the clock in the test's hand. */
+async function openWaitingGoal(script: readonly FauxResponse[]) {
+  const startAt = Date.parse("2026-10-27T12:00:00.000Z");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(startAt);
+  const results: { fallbackMinutes: number }[] = [];
+  const host = await openGoal({
+    tools: goalCaller(
+      { wait: ["wait", { reason: "main", fallbackMinutes: 5 }] },
+      results,
+    ),
+    model: scriptedModel(script),
+  });
+  await host.goal.call("set", {
+    objective: "Land main",
+    expectedRevision: null,
+    requestId: "quiet-goal",
+  });
+  await host.drain();
+  return {
+    ...host,
+    asked: () => results.map(({ fallbackMinutes }) => fallbackMinutes),
+    expire: async () => {
+      const { nextWakeAt } = await host.pendingWork();
+      if (nextWakeAt === null) throw new Error("No wait is armed");
+      vi.setSystemTime(nextWakeAt);
+      await host.drain();
+    },
+    say: async (text: string, input: "person" | "host") => {
+      await Effect.runPromise(
+        host.agent
+          .withMeta(undefined, input)
+          .session("garden")
+          .send(text, { requestId: text, delivery: "followUp" }),
+      );
+      await host.drain();
+    },
+    dispose: async () => {
+      await host.dispose();
+      vi.useRealTimers();
+    },
+  };
+}
+
+const waitTurns = (turns: number) =>
+  Array.from({ length: turns }, () => [
+    callExecute("wait"),
+    fauxAssistantMessage("Waiting on main"),
+  ]).flat();
+
+it("doubles a wait that runs out, up to an hour, until a person speaks", async () => {
+  const host = await openWaitingGoal([
+    ...waitTurns(6),
+    fauxAssistantMessage("Thanks, noted"),
+    ...waitTurns(2),
+  ]);
+  try {
+    for (let turn = 0; turn < 5; turn += 1) await host.expire();
+    expect(host.asked()).toEqual([5, 10, 20, 40, 60, 60]);
+    await host.say("Main moved", "person");
+    expect(host.asked().slice(6)).toEqual([5]);
+    await host.expire();
+    expect(host.asked().slice(6)).toEqual([5, 10]);
+  } finally {
+    await host.dispose();
+  }
+});
+
+it("keeps a doubled wait across a goal turn that did not wait", async () => {
+  const host = await openWaitingGoal([
+    ...waitTurns(2),
+    fauxAssistantMessage("Looked at main"),
+    ...waitTurns(1),
+  ]);
+  try {
+    await host.expire();
+    await host.expire();
+    expect(host.asked()).toEqual([5, 10, 20]);
+  } finally {
+    await host.dispose();
+  }
+});
+
+it("keeps a doubled wait across a run no person sent", async () => {
+  const host = await openWaitingGoal([...waitTurns(5)]);
+  try {
+    await host.expire();
+    // The run itself waits, then wakes the goal for one more turn that waits.
+    await host.say("A helper reported back", "host");
+    await host.expire();
+    expect(host.asked()).toEqual([5, 10, 10, 20]);
+  } finally {
+    await host.dispose();
+  }
+});
+
 it("the fallback timer admits one goal turn", async () => {
   const startAt = Date.parse("2026-10-27T12:00:00.000Z");
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -3410,6 +3510,9 @@ it("exhausted supplier rate-limit retries pause an active goal until a person re
   }
 });
 
+/** How long the host's setup goal waits for a reply. */
+const replyWaitMs = 600_000;
+
 /**
  * A setup Session whose model shows the opening card and never touches a goal.
  * The host owes it one until the completion receipt is saved.
@@ -3418,6 +3521,7 @@ async function openSetupTurn(script: readonly FauxResponse[]) {
   const store = sqliteOwner();
   const receipt = { saved: false };
   const refusals: string[] = [];
+  const unattended: UnattendedGoalTurn[] = [];
   const owed = () => Effect.sync(() => !receipt.saved);
   const beforeComplete = () =>
     receipt.saved
@@ -3431,11 +3535,12 @@ async function openSetupTurn(script: readonly FauxResponse[]) {
   const host = await openAgent(
     store.owner,
     grantAll([
-      goalExtensionFor(undefined, beforeComplete, {
-        objective: "Finish setup",
-        label: "Setup",
-        owed,
-      }),
+      goalExtensionFor(
+        undefined,
+        beforeComplete,
+        { objective: "Finish setup", label: "Setup", owed, replyWaitMs },
+        (turn) => unattended.push(turn),
+      ),
       questionExtension,
     ]),
     {
@@ -3449,6 +3554,21 @@ async function openSetupTurn(script: readonly FauxResponse[]) {
               const ask = bindings.question?.ask;
               if (ask === undefined) throw new Error("question is missing");
               return ask({ questions });
+            }
+            if (code === "wait") {
+              const wait = bindings.goal?.wait;
+              if (wait === undefined) throw new Error("goal.wait is missing");
+              return wait({ reason: "your reply", fallbackMinutes: 1 });
+            }
+            if (code === "create") {
+              const create = bindings.goal?.create_goal;
+              if (create === undefined) throw new Error("goal is missing");
+              return create({ objective: "Make the picture" }).catch(
+                (cause: unknown) => {
+                  refusals.push(cause instanceof Error ? cause.message : "?");
+                  return null;
+                },
+              );
             }
             if (code === "receipt") receipt.saved = true;
             const update = bindings.goal?.update_goal;
@@ -3471,10 +3591,16 @@ async function openSetupTurn(script: readonly FauxResponse[]) {
     session,
     goal,
     refusals,
+    unattended,
     view: async () => goal.view(await session.read()),
-    send: (text: string, requestId: string) =>
+    send: (
+      text: string,
+      requestId: string,
+      input: "person" | "host" = "person",
+    ) =>
       Effect.runPromise(
         host.agent
+          .withMeta(undefined, input)
           .session("setup")
           .send(text, { requestId, delivery: "followUp" }),
       ),
@@ -3527,7 +3653,7 @@ it("arms the host's goal when the model never does, and ends it only on the comp
     expect(await host.view()).toMatchObject({
       value: {
         goal: null,
-        ended: [{ label: "Setup", outcome: "achieved" }],
+        ended: [{ kind: "setup", label: "Setup", outcome: "achieved" }],
       },
     });
     expect(
@@ -3542,6 +3668,414 @@ it("arms the host's goal when the model never does, and ends it only on the comp
     ]);
   } finally {
     await host.dispose();
+  }
+});
+
+/** How many turns the host's goal took by itself. */
+const ownTurns = async (
+  host: Awaited<ReturnType<typeof openSetupTurn>>,
+): Promise<number> =>
+  (await host.session.read()).messages.filter(
+    ({ value }) =>
+      value.role === "user" && value.content === "Goal turn · Finish setup",
+  ).length;
+
+/** Drain, then let the clock pass the longest wait, this many times. */
+async function passHours(
+  host: Awaited<ReturnType<typeof openSetupTurn>>,
+  hours: number,
+) {
+  for (let hour = 0; hour < hours; hour += 1) {
+    await host.drain();
+    vi.setSystemTime(Date.now() + 3_600_000);
+  }
+  await host.drain();
+}
+
+const setupWaits = (turns: number) =>
+  Array.from({ length: turns }, () => [
+    execute("wait"),
+    fauxAssistantMessage("Whenever you like."),
+  ]).flat();
+
+const stalledSetup = {
+  value: {
+    goal: {
+      kind: "setup",
+      objective: "Finish setup",
+      state: "paused",
+      pauseCause: { kind: "stalled" },
+    },
+  },
+};
+
+it("counts the setup goal's turns when the model waits, and only the person's words start the count again", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.parse("2026-10-26T12:00:00.000Z"));
+  const host = await openSetupTurn([
+    fauxAssistantMessage("Making it now."),
+    ...setupWaits(1),
+    fauxAssistantMessage("My sister, got it."),
+    ...setupWaits(1),
+    fauxAssistantMessage("A helper reported back."),
+    ...setupWaits(12),
+  ]);
+  try {
+    await host.send("Make a picture", "first");
+    await passHours(host, 0);
+    expect(await ownTurns(host)).toBe(1);
+
+    await host.send("For my sister", "second");
+    await host.drain();
+    expect(await ownTurns(host)).toBe(2);
+
+    // Work that no person sent is not an answer.
+    await host.send("The helper is done", "helper", "host");
+    await passHours(host, 12);
+    expect(await ownTurns(host)).toBe(4);
+    expect(await host.view()).toMatchObject(stalledSetup);
+  } finally {
+    await host.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it("stops instead of taking another turn when what held its last one goes away", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.parse("2026-10-26T12:00:00.000Z"));
+  const host = await openSetupTurn([
+    fauxAssistantMessage("Making it now."),
+    ...setupWaits(2),
+    ...Array.from({ length: 6 }, () => fauxAssistantMessage("Still here.")),
+  ]);
+  const question = host.session.extension("botanical-session-question");
+  const hub = { agentId: hubApprovalCaller, sessionId: "setup" };
+  try {
+    await host.send("Make a picture", "first");
+    await passHours(host, 1);
+    expect(await ownTurns(host)).toBe(2);
+    // The third turn settles behind an approval, so the goal is held.
+    await question.call(
+      "holdApproval",
+      {
+        approvalId: "a1",
+        summary: "Publish a page",
+        expiresAt: Date.now() + 86_400_000,
+      },
+      hub,
+    );
+    vi.setSystemTime(Date.now() + 3_600_000);
+    await host.drain();
+    expect(await ownTurns(host)).toBe(3);
+    await question.call("releaseApproval", { approvalId: "a1" }, hub);
+    await passHours(host, 3);
+    expect(await ownTurns(host)).toBe(3);
+    expect(await host.view()).toMatchObject(stalledSetup);
+  } finally {
+    await host.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it("goes straight on when a setup turn stops with nothing asked, and waits when it asked", async () => {
+  const startAt = Date.parse("2026-10-26T12:00:00.000Z");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(startAt);
+  const host = await openSetupTurn([
+    fauxAssistantMessage(
+      "Here it is: “The socks? No idea.” Is this one just for fun?",
+    ),
+    fauxAssistantMessage("Saved. The widget was added to your dashboard."),
+    execute("receipt"),
+    fauxAssistantMessage("That's you set up."),
+  ]);
+  try {
+    await host.send("Make a picture", "first");
+    await host.drain();
+    vi.setSystemTime(startAt + replyWaitMs - 1_000);
+    await host.drain();
+    expect(await ownTurns(host)).toBe(0);
+    expect((await host.session.read()).attention).toContainEqual(
+      expect.objectContaining({
+        kind: "goal-waiting",
+        summary: "Waiting: your reply",
+      }),
+    );
+
+    // The reply's turn ends part way, so setup finishes with no further word.
+    await host.send("Just for fun", "second");
+    await host.drain();
+    expect(await ownTurns(host)).toBe(1);
+    expect(await host.view()).toMatchObject({
+      value: { goal: null, ended: [{ label: "Setup", outcome: "achieved" }] },
+    });
+  } finally {
+    await host.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it("takes setup up again at the person's next message when the supplier broke off its first answer", async () => {
+  const host = await openSetupTurn([
+    fauxAssistantMessage("", {
+      stopReason: "error",
+      errorMessage: "Rate limit reached",
+    }),
+    fauxAssistantMessage("Making it now."),
+    execute("receipt"),
+    fauxAssistantMessage("That's you set up."),
+  ]);
+  try {
+    // A turn that failed ends there: no goal turn runs on a supplier in trouble.
+    await host.send("Make a picture", "first");
+    await host.drain();
+    expect(await ownTurns(host)).toBe(0);
+
+    await host.send("Try again", "second");
+    await host.drain();
+    expect(await ownTurns(host)).toBe(1);
+    expect(await host.view()).toMatchObject({
+      value: { goal: null, ended: [{ kind: "setup", outcome: "achieved" }] },
+    });
+  } finally {
+    await host.dispose();
+  }
+});
+
+it("does not run turn after turn while the person it asked is away", async () => {
+  const startAt = Date.parse("2026-10-26T12:00:00.000Z");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(startAt);
+  const host = await openSetupTurn([
+    fauxAssistantMessage("What is it for?"),
+    execute("complete"),
+    fauxAssistantMessage("Saved. Pick this up whenever you like."),
+    fauxAssistantMessage("Still here."),
+    fauxAssistantMessage("Whenever you like."),
+  ]);
+  try {
+    await host.send("Make a picture", "first");
+    for (const [waits, turns] of [
+      [0, 0],
+      [1, 1],
+      [2, 2],
+      [3, 3],
+      [5, 3],
+    ] as const) {
+      vi.setSystemTime(startAt + waits * replyWaitMs);
+      await host.drain();
+      expect(await ownTurns(host)).toBe(turns);
+    }
+    expect(await host.view()).toMatchObject(stalledSetup);
+  } finally {
+    await host.dispose();
+    vi.useRealTimers();
+  }
+});
+
+/** Let the turn under way raise its card, then answer it as a person. */
+async function answerCard(
+  host: Awaited<ReturnType<typeof openSetupTurn>>,
+  requestId: string,
+  input: "person" | "host" | "app" | "agent" = "person",
+) {
+  const running = host.drain();
+  const card = async () =>
+    (await host.session.read()).attention.find(
+      ({ kind }) => kind === "question",
+    )?.id;
+  await expect.poll(card).toBeDefined();
+  const askId = await card();
+  if (askId === undefined) throw new Error("Missing card");
+  const question = host.agent
+    .withMeta(undefined, input)
+    .session("setup")
+    .extension("botanical-session-question");
+  await Effect.runPromise(
+    question.call("answer", {
+      askId,
+      requestId,
+      answers: { storage: { selected: ["SQLite"] } },
+    }),
+  );
+  await running;
+}
+
+it("starts the setup goal's count again when the person answers a card", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.parse("2026-10-26T12:00:00.000Z"));
+  const host = await openSetupTurn([
+    fauxAssistantMessage("Making it now."),
+    ...setupWaits(2),
+    execute("card"),
+    fauxAssistantMessage("Saved."),
+    ...setupWaits(6),
+  ]);
+  try {
+    await host.send("Make a picture", "first");
+    await passHours(host, 1);
+    expect(await ownTurns(host)).toBe(2);
+    vi.setSystemTime(Date.now() + 3_600_000);
+    await answerCard(host, "pick");
+    // The third turn was answered, so three more follow it before the stop.
+    await passHours(host, 8);
+    expect(await ownTurns(host)).toBe(6);
+    expect(await host.view()).toMatchObject(stalledSetup);
+    expect(host.unattended.map(({ turns }) => turns)).toEqual([1, 2, 1, 2, 3]);
+    expect(host.unattended[0]).toEqual({
+      kind: "setup",
+      sessionId: "setup",
+      turns: 1,
+    });
+  } finally {
+    await host.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it.each(["host", "app", "agent"] as const)(
+  "does not start the count again for a card answered from a %s request",
+  async (source) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse("2026-10-26T12:00:00.000Z"));
+    const host = await openSetupTurn([
+      fauxAssistantMessage("Making it now."),
+      ...setupWaits(2),
+      execute("card"),
+      fauxAssistantMessage("Saved."),
+      ...setupWaits(6),
+    ]);
+    try {
+      await host.send("Make a picture", "first");
+      await passHours(host, 1);
+      vi.setSystemTime(Date.now() + 3_600_000);
+      await answerCard(host, "pick", source);
+      await passHours(host, 8);
+      expect(await ownTurns(host)).toBe(3);
+      expect(await host.view()).toMatchObject(stalledSetup);
+    } finally {
+      await host.dispose();
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("starts the count again for an approval a person decided, not for one that ran out", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.parse("2026-10-26T12:00:00.000Z"));
+  const host = await openSetupTurn([
+    fauxAssistantMessage("Making it now."),
+    ...setupWaits(2),
+    ...Array.from({ length: 8 }, () => fauxAssistantMessage("Still here.")),
+  ]);
+  const question = host.session.extension("botanical-session-question");
+  const hub = { agentId: hubApprovalCaller, sessionId: "setup" };
+  try {
+    await host.send("Make a picture", "first");
+    await passHours(host, 1);
+    await question.call(
+      "holdApproval",
+      {
+        approvalId: "a1",
+        summary: "Publish a page",
+        expiresAt: Date.now() + 86_400_000,
+      },
+      hub,
+    );
+    vi.setSystemTime(Date.now() + 3_600_000);
+    await host.drain();
+    expect(await ownTurns(host)).toBe(3);
+    await question.call(
+      "releaseApproval",
+      { approvalId: "a1", byPerson: true },
+      hub,
+    );
+    await passHours(host, 6);
+    expect(await ownTurns(host)).toBe(6);
+    expect(await host.view()).toMatchObject(stalledSetup);
+  } finally {
+    await host.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it("lets the model set a goal once the person cleared the setup goal", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.parse("2026-10-26T12:00:00.000Z"));
+  const host = await openSetupTurn([
+    fauxAssistantMessage("Making it now."),
+    ...setupWaits(1),
+    execute("create"),
+    fauxAssistantMessage("On it."),
+    execute("complete"),
+    fauxAssistantMessage("Done."),
+  ]);
+  try {
+    await host.send("Make a picture", "first");
+    await passHours(host, 0);
+    await host.goal.call("clear", {});
+    await host.send("Set yourself a goal for the picture", "second");
+    await host.drain();
+    expect(host.refusals).toEqual([]);
+    expect(await host.view()).toMatchObject({
+      value: {
+        goal: null,
+        ended: [
+          { label: "Setup", outcome: "cleared" },
+          { objective: "Make the picture", outcome: "achieved" },
+        ],
+      },
+    });
+  } finally {
+    await host.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it("lets the model set a goal once the person dismissed the setup card", async () => {
+  const host = await openSetupTurn([
+    execute("card"),
+    fauxAssistantMessage("No problem."),
+    execute("create"),
+    fauxAssistantMessage("On it."),
+    execute("complete"),
+    fauxAssistantMessage("Done."),
+  ]);
+  try {
+    await host.send("What can we make?", "opener");
+    await host.reply("decline");
+    await host.send("Set yourself a goal for the picture", "second");
+    await host.drain();
+    expect(host.refusals).toEqual([]);
+    expect(await host.view()).toMatchObject({
+      value: {
+        goal: null,
+        ended: [{ objective: "Make the picture", outcome: "achieved" }],
+      },
+    });
+  } finally {
+    await host.dispose();
+  }
+});
+
+it("never lets a goal the model starts stand in for the setup goal", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.parse("2026-10-26T12:00:00.000Z"));
+  // The model works in every turn, so an ordinary goal would never stall.
+  const host = await openSetupTurn([
+    execute("create"),
+    fauxAssistantMessage("What is it for?"),
+    ...setupWaits(12),
+  ]);
+  try {
+    await host.send("Make a picture", "first");
+    await passHours(host, 12);
+    expect(host.refusals).toHaveLength(1);
+    expect(await ownTurns(host)).toBe(3);
+    expect(await host.view()).toMatchObject(stalledSetup);
+  } finally {
+    await host.dispose();
+    vi.useRealTimers();
   }
 });
 

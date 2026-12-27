@@ -55,8 +55,13 @@ export const GoalPauseCause = Schema.Struct({
 /** Typed pause cause and optional explanation. */
 export type GoalPauseCause = Schema.Schema.Type<typeof GoalPauseCause>;
 
-/** The current goal every client sees; provisional terminals stay private. */
-export const Goal = Schema.Struct({
+/**
+ * Marks the goal a host keeps for a new Team's first conversation. Clients
+ * never draw it: the person is in a conversation, not watching a tutorial.
+ */
+export const GoalKind = Schema.Literal("setup");
+
+const goalFields = {
   /** Owner-issued revision that guards an explicit replacement. */
   revision: Schema.String,
   /** Objective being pursued by this Session. */
@@ -69,12 +74,19 @@ export const Goal = Schema.Struct({
   startedAt: EpochMillis,
   /** A typed cause while paused; null while active. */
   pauseCause: Schema.NullOr(GoalPauseCause),
+};
+/** One Session's goal as its owner stores it, before the host says its kind. */
+export const StoredGoal = Schema.Struct(goalFields);
+/** The current goal every client sees; provisional terminals stay private. */
+export const Goal = Schema.Struct({
+  ...goalFields,
+  /** Present only on the host's own setup goal. */
+  kind: Schema.optionalKey(GoalKind),
 });
 /** The current goal every client sees. */
 export type Goal = Schema.Schema.Type<typeof Goal>;
 
-/** One finished goal: history only, never current. */
-export const EndedGoal = Schema.Struct({
+const endedGoalFields = {
   /** Per-Session order of endings, starting at 1. */
   sequence: Schema.Int.check(Schema.isGreaterThan(0)),
   /** Objective that finished or was cleared. */
@@ -101,6 +113,14 @@ export const EndedGoal = Schema.Struct({
   endedAt: EpochMillis,
   /** Committed Session position when this goal ended; zero before any entry. */
   afterSequence: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+};
+/** One finished goal as its owner stores it, before the host says its kind. */
+export const StoredEndedGoal = Schema.Struct(endedGoalFields);
+/** One finished goal: history only, never current. */
+export const EndedGoal = Schema.Struct({
+  ...endedGoalFields,
+  /** Present only on the host's own setup goal. */
+  kind: Schema.optionalKey(GoalKind),
 });
 /** One finished goal. */
 export type EndedGoal = Schema.Schema.Type<typeof EndedGoal>;

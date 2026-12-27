@@ -37,6 +37,8 @@ import {
 } from "../internal/catalog.js";
 import {
   EndedGoal,
+  StoredEndedGoal,
+  StoredGoal,
   endedGoalLimit,
   Goal,
   type GoalPauseCause,
@@ -79,11 +81,12 @@ const config = {
     "Request complete only after actual achievement, or blocked only after the same external impasse for three consecutive goal turns; both also work on a paused goal, and settlement commits the request. Complete ends the goal; blocked pauses it for a person. clear abandons a paused goal with your reason. resume reactivates a paused goal now. A goal a person paused or stopped accepts only complete.",
   waitCheckMs: 60_000,
   waitDescription:
-    "Say the goal is waiting on something outside this turn, then end the turn. The goal stays active and admits no goal turn and no stall count until another run in this Session settles (a child's reply, a person's message, a loop tick) or fallbackMinutes (default 20, 1 to 60) pass. Use it instead of polling. Never use goal.wait to defer a new request from the person while setup is parked.",
+    "Say the goal is waiting on something outside this turn, then end the turn. The goal stays active and admits no goal turn and no stall count until another run in this Session settles (a child's reply, a person's message, a loop tick) or fallbackMinutes (default 20, 1 to 60) pass. A wait that runs out with nothing new makes the next one at least twice as long, up to 60; the answer says how long it really is. Use it instead of polling. Never use goal.wait to defer a new request from the person while setup is parked.",
   waitDefaultMinutes: 20,
   waitMaxMinutes: 60,
   waitingSummary: "Waiting on sub-agent",
   waitingOnSummary: "Waiting",
+  replyReason: "your reply",
   promptLimit: 1_024,
   stallTurns: 3,
   stallReason: "Stalled: no progress for 3 turns",
@@ -121,6 +124,21 @@ export type HostGoal = Readonly<{
    * cannot be checked answers false; its next settled turn asks again.
    */
   owed: (sessionId: string) => Effect.Effect<boolean>;
+  /**
+   * This goal is a conversation. After a turn that asked the person something
+   * it waits this long for their reply before it takes a turn of its own.
+   */
+  replyWaitMs: number;
+}>;
+
+/** One goal turn that ran with no person in it, for a host to count. */
+export type UnattendedGoalTurn = Readonly<{
+  /** The host's own setup goal, or any other. */
+  kind: "setup" | "goal";
+  /** The Session whose goal took the turn. */
+  sessionId: string;
+  /** How many in a row, this one included. */
+  turns: number;
 }>;
 
 const promptEncoder = new TextEncoder();
@@ -135,7 +153,7 @@ function boundedPrompt(text: string, byteLimit: number): string {
 
 /** One Session's current goal row; a finished goal leaves this collection. */
 const GoalRow = Schema.Struct({
-  ...Goal.fields,
+  ...StoredGoal.fields,
   sessionId: Schema.String,
   /** A model-requested terminal, committed only by its run's success. */
   pending: Schema.NullOr(
@@ -158,6 +176,12 @@ const GoalRow = Schema.Struct({
       }),
     ),
   ),
+  /** The question extension's person count this goal has already seen. */
+  personResponses: Schema.optionalKey(Schema.Int),
+  /** Goal turns settled since a person last said or decided anything. */
+  unattendedTurns: Schema.optionalKey(Schema.Int),
+  /** How long the last wait ran out for, while no person has said anything. */
+  waitedMs: Schema.optionalKey(Schema.NullOr(Schema.Int)),
   /** A replacement objective queued after this run's complete or clear. */
   successor: Schema.optionalKey(Schema.NullOr(Objective)),
   /** Presentation name for that replacement, independent of its objective. */
@@ -174,7 +198,9 @@ type GoalRow = Schema.Schema.Type<typeof GoalRow>;
 /** One Session's finished goals, newest last, and how many were dropped. */
 const EndingsRow = Schema.Struct({
   sessionId: Schema.String,
-  ended: Schema.Array(EndedGoal).check(Schema.isMaxLength(endedGoalLimit)),
+  ended: Schema.Array(StoredEndedGoal).check(
+    Schema.isMaxLength(endedGoalLimit),
+  ),
   total: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
 });
 
@@ -342,6 +368,8 @@ function changeActivity(
             state: "active",
             pauseCause: null,
             stalledTurns: 0,
+            unattendedTurns: 0,
+            waitedMs: null,
             waiting: null,
           }
         : paused(goal, "person", null);
@@ -392,6 +420,144 @@ function continueIfIdle(ctx: Context, goal: GoalRow, requestId: string) {
     );
 }
 
+/** Whether this is the goal the host keeps in front of the Session. */
+function isHostGoal(
+  goal: Pick<GoalRow, "objective">,
+  hostGoal: HostGoal | undefined,
+): boolean {
+  return goal.objective === hostGoal?.objective;
+}
+
+/** What clients see of a goal: the host's own one says so by its kind. */
+function shown<G extends Goal | EndedGoal>(
+  goal: G,
+  hostGoal: HostGoal | undefined,
+): G {
+  return isHostGoal(goal, hostGoal) ? { ...goal, kind: "setup" } : goal;
+}
+
+/**
+ * The host's goal stops after its own turns in a row that no person answered.
+ * What the model did in them, goal.wait included, never moves that stop.
+ */
+function unanswered(
+  ctx: Context,
+  goal: GoalRow,
+  hostGoal: HostGoal | undefined,
+): boolean {
+  return (
+    isHostGoal(goal, hostGoal) && goal.stalledTurns >= ctx.config.stallTurns
+  );
+}
+
+const decodeQuestions = Schema.decodeUnknownOption(
+  questionContract.projection.schema,
+);
+
+/** What the question extension shows for this Session. */
+function questions(ctx: Context, sessionId: string) {
+  return ctx
+    .peerProjection(questionContract.id, sessionId)
+    .pipe(Effect.map((slot) => Option.flatMap(slot, decodeQuestions)));
+}
+
+/**
+ * The goal as it stands once a person's answers and approval decisions are
+ * counted: any new one starts the stop and the back-off again, as their words do.
+ */
+function heard(ctx: Context, goal: GoalRow) {
+  return questions(ctx, goal.sessionId).pipe(
+    Effect.map((shown) => {
+      const personResponses =
+        Option.getOrUndefined(shown)?.personResponses ?? 0;
+      const answered = personResponses > (goal.personResponses ?? 0);
+      const row: GoalRow = answered
+        ? {
+            ...goal,
+            personResponses,
+            stalledTurns: 0,
+            unattendedTurns: 0,
+            waitedMs: null,
+          }
+        : goal;
+      return { row, answered };
+    }),
+  );
+}
+
+/**
+ * How long a wait really lasts. Each wait that ran out doubles the next, so a
+ * quiet Session is not billed a turn a minute. Only a person's words start
+ * that again.
+ */
+function waitMinutes(
+  ctx: Context,
+  goal: GoalRow,
+  asked: number,
+  personSpoke: boolean,
+  hostGoal: HostGoal | undefined,
+): number {
+  const doubled = personSpoke ? 0 : (2 * (goal.waitedMs ?? 0)) / 60_000;
+  const floor =
+    hostGoal !== undefined && isHostGoal(goal, hostGoal)
+      ? hostGoal.replyWaitMs / 60_000
+      : 0;
+  return Math.min(
+    ctx.config.waitMaxMinutes,
+    Math.ceil(Math.max(asked, doubled, floor)),
+  );
+}
+
+/** Arm the wait goal.wait uses: the next settled run, or the clock, ends it. */
+function armWait(
+  ctx: Context,
+  goal: GoalRow,
+  waiting: Readonly<{ reason: string; fallbackMs: number }>,
+) {
+  return Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const until = now + waiting.fallbackMs;
+    yield* commitGoal(ctx, { ...goal, waiting: { ...waiting, until } });
+    yield* ctx.attention.set(goal.sessionId, {
+      id: "waiting-goal",
+      kind: "goal-waiting",
+      inbox: false,
+      summary: `${ctx.config.waitingOnSummary}: ${waiting.reason}`.slice(
+        0,
+        200,
+      ),
+      since: now,
+    });
+    yield* ctx.timers.set(waitTimerKey(goal.sessionId), until);
+  });
+}
+
+/** Leave the host's goal to the person until they reply. */
+function awaitReply(ctx: Context, goal: GoalRow, hostGoal: HostGoal) {
+  return armWait(ctx, goal, {
+    reason: ctx.config.replyReason,
+    fallbackMs: hostGoal.replyWaitMs,
+  });
+}
+
+/**
+ * Whether the host's goal has nothing to do until the person replies: the turn
+ * asked them something, they already let one wait run out, or the goal's own
+ * turn found nothing to do. Any other turn stopped part way, so the goal goes
+ * straight on.
+ */
+function personIsNext(
+  goal: GoalRow,
+  run: Pick<SettledRunV0, "asksPerson" | "toolCalls">,
+  ownTurn: boolean,
+): boolean {
+  return (
+    run.asksPerson ||
+    (goal.waitedMs ?? null) !== null ||
+    (ownTurn && run.toolCalls === 0)
+  );
+}
+
 /**
  * Advance one Session's goal from one settled run. Any successful run in
  * the Session becomes the tracked progress. Tracked work that did not
@@ -407,11 +573,27 @@ function settle(
   run: SettledRunV0,
   subagents?: SubagentSource,
   hostGoal?: HostGoal,
+  onUnattendedTurn?: (turn: UnattendedGoalTurn) => void,
 ) {
   return Effect.gen(function* () {
     const found = yield* ctx.state.goals.get(run.sessionId);
     if (Option.isNone(found)) return yield* askHostLater(ctx, run, hostGoal);
-    const goal = found.value;
+    const listened = yield* heard(ctx, found.value);
+    const personSpoke =
+      listened.answered || (yield* ctx.personInput(run)).joined;
+    const ownTurn =
+      run.origin?.extensionId === goalContract.id &&
+      run.origin.correlation === listened.row.revision;
+    const unattendedTurns = personSpoke
+      ? 0
+      : (listened.row.unattendedTurns ?? 0) + (ownTurn ? 1 : 0);
+    if (ownTurn && !personSpoke)
+      onUnattendedTurn?.({
+        kind: isHostGoal(listened.row, hostGoal) ? "setup" : "goal",
+        sessionId: run.sessionId,
+        turns: unattendedTurns,
+      });
+    const goal: GoalRow = { ...listened.row, unattendedTurns };
     if (run.outcome !== "completed") {
       const tracked = run.workId === goal.trackedWorkId;
       if (!tracked && goal.state !== "active") return;
@@ -450,18 +632,22 @@ function settle(
       run.workId === goal.trackedWorkId;
     // Any other run that settles while a wait is armed wakes the goal.
     const woken = waiting !== null && waiting.until !== null;
+    const stalledTurns = isHostGoal(goal, hostGoal)
+      ? personSpoke
+        ? 0
+        : goal.stalledTurns + (ownTurn ? 1 : 0)
+      : requested
+        ? goal.stalledTurns
+        : ownTurn && run.toolCalls === 0
+          ? goal.stalledTurns + 1
+          : 0;
     const tracked: GoalRow = {
       ...goal,
       trackedWorkId: run.workId,
-      stalledTurns: requested
-        ? goal.stalledTurns
-        : run.origin?.extensionId === goalContract.id &&
-            run.origin.correlation === goal.revision
-          ? run.toolCalls === 0
-            ? goal.stalledTurns + 1
-            : 0
-          : 0,
+      stalledTurns,
+      waitedMs: personSpoke ? null : (goal.waitedMs ?? null),
     };
+    const stopped = unanswered(ctx, tracked, hostGoal);
     const pending = goal.trackedWorkId === run.workId ? goal.pending : null;
     if (pending?.state === "complete" || pending?.state === "cleared") {
       yield* ctx.timers.cancel(waitTimerKey(run.sessionId));
@@ -497,27 +683,25 @@ function settle(
       }
     } else if (pending?.state === "blocked")
       yield* commitGoal(ctx, paused(tracked, "blocked", pending.reason));
-    else if (goal.state === "active" && requested) {
+    else if (goal.state === "active" && requested && !stopped) {
       // goal.wait: no continuation and no stall; the next settled run or the
       // fallback timer wakes the goal.
-      const now = yield* Clock.currentTimeMillis;
-      const until = now + waiting.fallbackMs;
-      yield* commitGoal(ctx, {
-        ...tracked,
-        waiting: { ...waiting, until },
-      });
-      yield* ctx.attention.set(run.sessionId, {
-        id: "waiting-goal",
-        kind: "goal-waiting",
-        inbox: false,
-        summary: `${ctx.config.waitingOnSummary}: ${waiting.reason}`.slice(
-          0,
-          200,
-        ),
-        since: now,
-      });
-      yield* ctx.timers.set(waitTimerKey(run.sessionId), until);
-    } else if (goal.state === "active" && woken && !waitingForChild) {
+      yield* armWait(ctx, tracked, waiting);
+    } else if (
+      goal.state === "active" &&
+      hostGoal !== undefined &&
+      isHostGoal(goal, hostGoal) &&
+      !waitingForChild &&
+      !stopped &&
+      personIsNext(tracked, run, ownTurn)
+    ) {
+      yield* awaitReply(ctx, tracked, hostGoal);
+    } else if (
+      goal.state === "active" &&
+      woken &&
+      !waitingForChild &&
+      !stopped
+    ) {
       yield* ctx.timers.cancel(waitTimerKey(run.sessionId));
       yield* commitGoal(
         ctx,
@@ -551,6 +735,8 @@ function settle(
 }
 
 const hostTimerPrefix = "host:";
+/** Ends the key of a turn that left the person with a question. */
+const askedSuffix = "\nasked";
 /** The longest timer key the host door takes. */
 const timerKeyLimit = 256;
 
@@ -565,7 +751,8 @@ function askHostLater(
   hostGoal: HostGoal | undefined,
 ) {
   return Effect.gen(function* () {
-    const key = `${hostTimerPrefix}${run.workId}\n${run.sessionId}`;
+    const asked = run.asksPerson ? askedSuffix : "";
+    const key = `${hostTimerPrefix}${run.workId}\n${run.sessionId}${asked}`;
     if (
       hostGoal === undefined ||
       run.outcome !== "completed" ||
@@ -578,18 +765,14 @@ function askHostLater(
   });
 }
 
-const decodeQuestions = Schema.decodeUnknownOption(
-  questionContract.projection.schema,
-);
-
 /**
  * Whether the person turned every card away and took none, read from the
  * question extension's own projection. A goal would then nag them.
  */
 function turnedAway(ctx: Context, sessionId: string) {
-  return ctx.peerProjection(questionContract.id, sessionId).pipe(
-    Effect.map((slot) =>
-      Option.match(Option.flatMap(slot, decodeQuestions), {
+  return questions(ctx, sessionId).pipe(
+    Effect.map((shown) =>
+      Option.match(shown, {
         onNone: () => false,
         onSome: ({ asks, closed = [] }) =>
           asks.length === 0 &&
@@ -600,11 +783,30 @@ function turnedAway(ctx: Context, sessionId: string) {
   );
 }
 
+/**
+ * Whether the person let the host's goal go: it ended, or they dismissed every
+ * card. A card that only ran out is nobody's decision.
+ */
+function setupLetGo(ctx: Context, sessionId: string) {
+  return Effect.gen(function* () {
+    if (Option.isSome(yield* ctx.state.goals.get(sessionId))) return false;
+    if (Option.isSome(yield* ctx.state.endings.get(sessionId))) return true;
+    const shown = Option.getOrUndefined(yield* questions(ctx, sessionId));
+    const closed = shown?.closed ?? [];
+    return (
+      shown?.asks.length === 0 &&
+      closed.length > 0 &&
+      closed.every(({ status }) => status === "declined")
+    );
+  });
+}
+
 /** Create the host's goal from the settled turn that left the Session without one. */
 function armHostGoal(
   ctx: Context,
   sessionId: string,
   workId: string,
+  asked: boolean,
   hostGoal: HostGoal,
   subagents: SubagentSource | undefined,
 ) {
@@ -631,12 +833,16 @@ function armHostGoal(
       waiting: null,
       successor: null,
       successorLabel: null,
+      personResponses:
+        Option.getOrUndefined(yield* questions(ctx, sessionId))
+          ?.personResponses ?? 0,
     };
     // A card or approval a person has yet to answer holds it until then.
     const held =
       subagents?.hasLiveChildCommand(sessionId) === true ||
       (yield* ctx.attention.awaitsDecision(sessionId));
     if (held) yield* holdGoal(ctx, armed);
+    else if (asked) yield* awaitReply(ctx, armed, hostGoal);
     else
       yield* commitGoal(
         ctx,
@@ -655,13 +861,20 @@ function prepareTimer(
 ) {
   return Effect.gen(function* () {
     if (!timer.key.startsWith(hostTimerPrefix))
-      return recheckWaiting(ctx, timer, subagents);
-    const [workId = "", sessionId = ""] = timer.key
+      return recheckWaiting(ctx, timer, subagents, hostGoal);
+    const [workId = "", sessionId = "", asked] = timer.key
       .slice(hostTimerPrefix.length)
       .split("\n");
     if (hostGoal === undefined || !(yield* hostGoal.owed(sessionId)))
       return Effect.void;
-    return armHostGoal(ctx, sessionId, workId, hostGoal, subagents);
+    return armHostGoal(
+      ctx,
+      sessionId,
+      workId,
+      asked !== undefined,
+      hostGoal,
+      subagents,
+    );
   });
 }
 
@@ -679,13 +892,15 @@ function recheckWaiting(
   ctx: Context,
   timer: FiredTimerV0,
   subagents: SubagentSource | undefined,
+  hostGoal: HostGoal | undefined,
 ) {
   return Effect.gen(function* () {
     if (!timer.key.startsWith(waitTimerPrefix)) return;
     const sessionId = timer.key.slice(waitTimerPrefix.length);
     const found = yield* ctx.state.goals.get(sessionId);
     if (Option.isNone(found) || found.value.state !== "active") return;
-    const armed = found.value.waiting ?? null;
+    const goal = (yield* heard(ctx, found.value)).row;
+    const armed = goal.waiting ?? null;
     if (armed !== null) {
       // goal.wait's fallback: a re-armed wait ignores a stale firing.
       if (armed.until === null || armed.until > timer.firedAt) return;
@@ -693,8 +908,13 @@ function recheckWaiting(
         ctx,
         yield* continueIfIdle(
           ctx,
-          { ...found.value, waiting: null, stalledTurns: 0 },
-          `goal-wait:${found.value.trackedWorkId}`,
+          {
+            ...goal,
+            waiting: null,
+            waitedMs: armed.fallbackMs,
+            stalledTurns: isHostGoal(goal, hostGoal) ? goal.stalledTurns : 0,
+          },
+          `goal-wait:${goal.trackedWorkId}`,
         ),
       ).pipe(Effect.andThen(ctx.observe(sessionId)));
     }
@@ -708,11 +928,9 @@ function recheckWaiting(
       );
     yield* commitGoal(
       ctx,
-      yield* continueIfIdle(
-        ctx,
-        found.value,
-        `goal-wait:${found.value.trackedWorkId}`,
-      ),
+      unanswered(ctx, goal, hostGoal)
+        ? paused(goal, "stalled", ctx.config.stallReason)
+        : yield* continueIfIdle(ctx, goal, `goal-wait:${goal.trackedWorkId}`),
     );
     yield* ctx.observe(sessionId);
   });
@@ -727,7 +945,8 @@ function toolCall<A>(
     ExtensionCommandError | ExtensionStateError,
     ExtensionTx | ExtensionRead
   >,
-  beforeTransaction?: Effect.Effect<void, ExtensionCommandError>,
+  /** Admission read before the write; its failure is the tool's. */
+  beforeTransaction?: Effect.Effect<void, unknown>,
   signal?: AbortSignal,
 ): Promise<A> {
   const transaction = ctx.transact(body);
@@ -775,9 +994,10 @@ function goalModule(
   sessionId: string,
   workId: string,
   initialRevision: string | null,
-  beforeComplete?: (
+  admitChange?: (
     sessionId: string,
   ) => Effect.Effect<void, ExtensionCommandError>,
+  hostGoal?: HostGoal,
 ): ModuleRegistration {
   const currentGoal = Effect.gen(function* () {
     const found = yield* ctx.state.goals.get(sessionId);
@@ -790,6 +1010,36 @@ function goalModule(
       return yield* Effect.fail(conflict("Session goal work guard is stale"));
     return found.value;
   });
+  /** The host's admission for a new goal, unless the person let its goal go. */
+  const admitCreate =
+    admitChange === undefined
+      ? undefined
+      : ctx
+          .transact(
+            hostGoal === undefined
+              ? Effect.succeed(false)
+              : setupLetGo(ctx, sessionId),
+          )
+          .pipe(
+            Effect.flatMap((letGo) =>
+              letGo ? Effect.void : admitChange(sessionId),
+            ),
+          );
+  /** Completion waits on the host only for the host's own goal. */
+  const admitComplete =
+    admitChange === undefined
+      ? undefined
+      : ctx
+          .transact(ctx.state.goals.get(sessionId))
+          .pipe(
+            Effect.flatMap((found) =>
+              hostGoal !== undefined &&
+              Option.isSome(found) &&
+              !isHostGoal(found.value, hostGoal)
+                ? Effect.void
+                : admitChange(sessionId),
+            ),
+          );
   return Mycelium.module({
     id: "botanical.session-goal",
     name: "goal",
@@ -868,6 +1118,9 @@ function goalModule(
               yield* ctx.observe(sessionId);
               return { objective: decoded, state: "active" as const };
             }),
+            // While the host still keeps its goal for this Session, a goal of
+            // the model's would take its place and escape its stop.
+            admitCreate,
           ),
       }),
       get_goal: Mycelium.operation({
@@ -937,7 +1190,15 @@ function goalModule(
                 return yield* Effect.fail(
                   conflict("This run already requested a goal terminal"),
                 );
-              const minutes = fallbackMinutes ?? ctx.config.waitDefaultMinutes;
+              const person = yield* ctx.personInput({ sessionId, workId });
+              const listened = yield* heard(ctx, goal);
+              const minutes = waitMinutes(
+                ctx,
+                listened.row,
+                fallbackMinutes ?? ctx.config.waitDefaultMinutes,
+                person.joined,
+                hostGoal,
+              );
               yield* ctx.state.goals.put({
                 ...goal,
                 // This run's settlement starts the wait.
@@ -988,7 +1249,7 @@ function goalModule(
                   ),
                 );
               if (status === "resume") {
-                const resumed = yield* modelResume(goal, workId);
+                const resumed = yield* modelResume(goal, workId, hostGoal);
                 yield* commitGoal(ctx, resumed);
                 yield* ctx.observe(sessionId);
                 return {
@@ -1023,7 +1284,7 @@ function goalModule(
               });
               return { objective: goal.objective, state, reason: decoded };
             }),
-            status === "complete" ? beforeComplete?.(sessionId) : undefined,
+            status === "complete" ? admitComplete : undefined,
             invocation.signal,
           ),
       }),
@@ -1043,9 +1304,14 @@ function heldByController(goal: GoalRow): boolean {
 
 /**
  * The model resumes its own paused goal. The resuming run becomes the
- * tracked work, so its settlement admits the next goal turn.
+ * tracked work, so its settlement admits the next goal turn. The host's goal
+ * keeps its count: only the person's words start that again.
  */
-function modelResume(goal: GoalRow, workId: string) {
+function modelResume(
+  goal: GoalRow,
+  workId: string,
+  hostGoal: HostGoal | undefined,
+) {
   if (goal.state !== "paused")
     return Effect.fail(conflict("Session goal is not paused"));
   return Effect.succeed<GoalRow>({
@@ -1053,7 +1319,7 @@ function modelResume(goal: GoalRow, workId: string) {
     state: "active",
     pauseCause: null,
     pending: null,
-    stalledTurns: 0,
+    stalledTurns: isHostGoal(goal, hostGoal) ? goal.stalledTurns : 0,
     trackedWorkId: workId,
   });
 }
@@ -1409,12 +1675,14 @@ export const goalCatalog = catalog([
 /** Botanical's Session goal; hosts with created-Agent facts include them in progress. */
 export function goalExtensionFor(
   subagents?: SubagentSource,
-  /** Host admission that must settle before a model may request completion. */
-  beforeComplete?: (
+  /** Host admission that must settle before a model starts or completes a goal. */
+  admitChange?: (
     sessionId: string,
   ) => Effect.Effect<void, ExtensionCommandError>,
   /** The goal the host arms for a Session that owes it. */
   hostGoal?: HostGoal,
+  /** Told of each goal turn that settles with no person in it. */
+  onUnattendedTurn?: (turn: UnattendedGoalTurn) => void,
 ): RosteredExtensionV0 {
   return (
     defineExtension({
@@ -1483,8 +1751,9 @@ export function goalExtensionFor(
               return Option.none();
             const ended = endings?.ended ?? [];
             return Option.some({
-              goal: goal === undefined ? null : committed(goal),
-              ended,
+              goal:
+                goal === undefined ? null : shown(committed(goal), hostGoal),
+              ended: ended.map((ending) => shown(ending, hostGoal)),
               omitted: (endings?.total ?? 0) - ended.length,
             });
           },
@@ -1493,7 +1762,7 @@ export function goalExtensionFor(
           onSettled: (ctx, page) =>
             Effect.forEach(
               page,
-              (run) => settle(ctx, run, subagents, hostGoal),
+              (run) => settle(ctx, run, subagents, hostGoal, onUnattendedTurn),
               { discard: true },
             ),
           onTimer: {
@@ -1512,7 +1781,8 @@ export function goalExtensionFor(
                     sessionId,
                     workId,
                     Option.isSome(found) ? found.value.revision : null,
-                    beforeComplete,
+                    admitChange,
+                    hostGoal,
                   ),
                 ),
               ),

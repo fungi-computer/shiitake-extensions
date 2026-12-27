@@ -6,13 +6,17 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { afterEach, expect, it, vi, describe } from "vitest";
 import { z } from "zod";
+import { bindSessionExtension } from "@fungi.computer/session-wire";
 import {
   botanicalAgentExtensions,
   botanicalExtensionsWithSenderRouting,
 } from "../src/roster.js";
 import { openAgent, sqliteOwner } from "./fixtures/host.js";
 import { questionHost, questions, mintedId } from "./fixtures/ask.js";
-import { hubApprovalCaller } from "../src/question/contract.js";
+import {
+  hubApprovalCaller,
+  questionContract,
+} from "../src/question/contract.js";
 
 afterEach(() => vi.useRealTimers());
 
@@ -25,6 +29,17 @@ const questionId = "botanical-session-question";
 
 function questionOf(host: Awaited<ReturnType<typeof questionHost>>["host"]) {
   return host.session("questions").extension(questionId);
+}
+
+/** What a goal reads to know a person decided something here. */
+async function personResponses(
+  host: Awaited<ReturnType<typeof questionHost>>["host"],
+) {
+  const session = host.session("questions");
+  const view = bindSessionExtension(session, questionContract).view(
+    await session.read(),
+  );
+  return view.status === "running" ? view.value?.personResponses : null;
 }
 
 it("a mail-sent run's ask waits on its sender and parks", async () => {
@@ -171,6 +186,8 @@ it("answers a routed Ask from any Session of the Agent it waits on, never anothe
     ).rejects.toThrow("used for a different response");
     const snapshot = await reopened.session("questions").read();
     expect(snapshot.attention).toEqual([]);
+    // An Agent's answer is never counted as a person's.
+    expect(await personResponses(reopened)).toBeUndefined();
     expect(snapshot.pending.prompts[0]?.text).toContain(
       `Answer from Agent ${scout.agentId} to ask ${askId}:`,
     );
@@ -189,16 +206,23 @@ it("a person may always answer a routed Ask", async () => {
   try {
     const { askId } = await fixture.park();
     await expect(
-      questionOf(host).call("answer", {
-        askId,
-        requestId: "person-answers-routed",
-        answers: { storage: { selected: ["SQLite"] } },
-      }),
+      Effect.runPromise(
+        host.agent
+          .withMeta(undefined, "person")
+          .session("questions")
+          .extension(questionId)
+          .call("answer", {
+            askId,
+            requestId: "person-answers-routed",
+            answers: { storage: { selected: ["SQLite"] } },
+          }),
+      ),
     ).resolves.toMatchObject({
       result: "accepted",
       via: "follow_up",
       commandId: mintedId,
     });
+    expect(await personResponses(host)).toBe(1);
     // The person's timeline names what was chosen from the closed outcome,
     // keyed by the ask the follow-up message's origin points at.
     await expect(questionOf(host).call("list", {})).resolves.toEqual({
@@ -1199,6 +1223,59 @@ it("cancelling a run closes both its live and parked questions without a follow-
     await host.close();
     store.close();
   }
+});
+
+describe("where a question stands for a host that must not skip it", () => {
+  const hub = { agentId: hubApprovalCaller, sessionId: "questions" };
+  const stateOf = (
+    host: Awaited<ReturnType<typeof questionHost>>["host"],
+    input: Readonly<{ questionId: string; commandId?: string }>,
+  ) => questionOf(host).call("asked", input, hub);
+
+  it("says never, waiting for the turn that asked, then shown", async () => {
+    const fixture = await questionHost();
+    const { host, store } = fixture;
+    try {
+      const before = { questionId: "storage" };
+      expect(await stateOf(host, before)).toEqual({ state: "never" });
+      const { askId } = await fixture.park();
+      const row = store.owner.sql
+        .exec(
+          "SELECT json_extract(value_json, '$.workId') AS workId FROM shiitake_extension_records WHERE extension_id = ? AND collection = 'asks'",
+          questionId,
+        )
+        .toArray()[0];
+      const asking = z.string().parse(row?.workId);
+      expect(
+        await stateOf(host, { questionId: "storage", commandId: asking }),
+      ).toEqual({ state: "waiting" });
+      expect(
+        await stateOf(host, { questionId: "storage", commandId: "later" }),
+      ).toEqual({ state: "shown" });
+      expect(await stateOf(host, { questionId: "other" })).toEqual({
+        state: "never",
+      });
+      await questionOf(host).call("decline", { askId, requestId: "no" });
+      expect(
+        await stateOf(host, { questionId: "storage", commandId: asking }),
+      ).toEqual({ state: "shown" });
+    } finally {
+      await host.close();
+      store.close();
+    }
+  });
+
+  it("answers only the Hub host", async () => {
+    const { host, store } = await questionHost();
+    try {
+      await expect(
+        questionOf(host).call("asked", { questionId: "storage" }),
+      ).rejects.toThrow("Only the Hub host may use this command");
+    } finally {
+      await host.close();
+      store.close();
+    }
+  });
 });
 
 it("answers a parked question once and replays the accepted result after restart", async () => {
@@ -2960,7 +3037,7 @@ describe("a Hub-parked approval held on the Session", () => {
       const input = hold(Date.now() + 86_400_000);
       await expect(
         questionOf(host).call("holdApproval", input),
-      ).rejects.toThrow("Only the Hub host holds or releases an approval");
+      ).rejects.toThrow("Only the Hub host may use this command");
       await expect(
         questionOf(host).call("holdApproval", input, {
           agentId: "agent-someone-else",
@@ -3024,4 +3101,39 @@ describe("a Hub-parked approval held on the Session", () => {
       store.close();
     }
   });
+});
+
+it.each(
+  (["answer", "decline"] as const).flatMap((command) =>
+    (["person", "host", "app", "agent"] as const).map(
+      (source) => [command, source] as const,
+    ),
+  ),
+)("counts %s as a person's only from a %s request", async (command, source) => {
+  const fixture = await questionHost({ questions, mode: "continue" });
+  const { store, host } = fixture;
+  try {
+    const { askId } = await fixture.park();
+    const reply = { askId, requestId: "reply" };
+    await expect(
+      Effect.runPromise(
+        host.agent
+          .withMeta(undefined, source)
+          .session("questions")
+          .extension(questionId)
+          .call(
+            command,
+            command === "answer"
+              ? { ...reply, answers: { storage: { selected: ["SQLite"] } } }
+              : reply,
+          ),
+      ),
+    ).resolves.toMatchObject({ result: "accepted" });
+    expect(await personResponses(host)).toBe(
+      source === "person" ? 1 : undefined,
+    );
+  } finally {
+    await host.close();
+    store.close();
+  }
 });

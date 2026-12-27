@@ -1,5 +1,37 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.19.0
+
+### Minor Changes
+
+- Changes since 0.18.7:
+
+  - fix(hub): finish setup only once the person was shown the name card
+  - fix(shiitake): hold the setup goal only after a turn that just talked
+  - fix(shiitake): the setup goal waits for the person before its first turn
+  - fix(shiitake-extensions): keep the setup goal out of the conversation
+  - fix(shiitake): count a card answer as a person's only when a person sent it
+  - fix(shiitake): carry setup on when a turn stops part way
+  - fix(shiitake): count a person's answers, and let a released setup goal go
+  - fix: accept a Computer by any name an Agent is shown
+  - fix(shiitake): stop an unattended goal from spending without end
+  - fix(shiitake): keep a goal's longer waits across a turn that did not wait
+  - fix(shiitake): keep a model's own goal from replacing the setup goal
+  - fix(shiitake): count every unattended setup turn toward the stop
+  - feat(shiitake): let a host open a conversation as the Agent
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/gills@0.4.3
+  - @fungi.computer/knapsack@0.6.14
+  - @fungi.computer/session-wire@0.2.0
+  - @fungi.computer/shiitake@0.33.0
+  - @fungi.computer/mycelium@0.6.41
+
 ## 0.18.7
 
 ### Patch Changes

@@ -241,6 +241,12 @@ export const AskProjection = Schema.Struct({
   closed: Schema.optionalKey(
     Schema.Array(ClosedOutcome).check(Schema.isMaxLength(recentOutcomeLimit)),
   ),
+  /**
+   * Answers and declines from requests the host marked as a person's, plus
+   * held approvals a person decided. A key, an Agent or a timer adds nothing.
+   * It only grows.
+   */
+  personResponses: Schema.optionalKey(Schema.Int),
 });
 
 /** Outcome of the Agent an Ask waits on passing it on. */
@@ -329,14 +335,32 @@ export const ApprovalWaitInput = Schema.Struct({
 });
 /**
  * The caller identity only the Hub host supplies when it holds or releases a
- * parked approval. Commands decode no caller from HTTP, so a human client
+ * parked approval, or asks where a question stands. Commands decode no caller from HTTP, so a human client
  * reaching these commands has none and is refused.
  */
 export const hubApprovalCaller = "hub:approvals";
+/** Which question the host asks after, and the work asking; see `asked`. */
+export const AskedInput = Schema.Struct({
+  /** The id of one question on the card. */
+  questionId: Question.fields.id,
+  /** The work asking; a card it opened itself and still has open is `waiting`. */
+  commandId: Schema.optionalKey(text(256)),
+});
+/**
+ * `never` when no card with that question reached the person, or their stop
+ * took it away; `waiting` while the card the asking work opened is still open;
+ * `shown` once they answered, declined or let it run out, or a later turn has
+ * begun without their answer.
+ */
+export const AskedState = Schema.Literals(["never", "waiting", "shown"]);
+/** Where a question stands, as `asked` answers. */
+export type AskedState = Schema.Schema.Type<typeof AskedState>;
 /** The approval that ended, so the Session stops waiting on it. */
 export const ApprovalReleaseInput = Schema.Struct({
   /** The Hub's own record id for the approval. */
   approvalId: ApprovalWaitId,
+  /** A person approved or denied it; not an expiry or a withdrawal. */
+  byPerson: Schema.optionalKey(Schema.Boolean),
 });
 
 /** Human reads and the ordinary projection slot; model operations belong to the host. */
@@ -403,6 +427,18 @@ export const questionContract = {
       input: ApprovalWaitInput,
       /** Nothing to return. */
       output: Schema.Struct({}),
+    },
+    /** Host only: whether a card with this question id was put to the person in this Session. */
+    asked: {
+      /** The Session the card was shown in. */
+      scope: "session",
+      /** The question id, and the work asking. */
+      input: AskedInput,
+      /** Where that card stands. */
+      output: Schema.Struct({
+        /** Never shown, waiting for this work, or shown. */
+        state: AskedState,
+      }),
     },
     /** Host only: that approval ended (answered, denied, expired or withdrawn); the Session no longer waits on it. */
     releaseApproval: {

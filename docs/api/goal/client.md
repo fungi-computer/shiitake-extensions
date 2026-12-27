@@ -25,4 +25,5 @@ default: Readonly<{
 ```
 
 Product copy and controls belong to Goal; every host renders plain rows. The
-footer shows only a live or paused goal; finished goals are chat lines.
+footer shows only a live or paused goal; finished goals are chat lines. The
+host's setup goal shows as neither: a first conversation looks like one.

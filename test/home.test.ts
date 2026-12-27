@@ -486,19 +486,19 @@ it("keeps named locators and the scoped port's file identity across every Files 
     signal: new AbortController().signal,
   };
   const files = homeFilesRouting(
-    new Map([
-      ["a", a.port],
-      [
-        "b",
-        {
+    [
+      a,
+      {
+        ...b,
+        port: {
           ...b.port,
           read: (input, invocation) => {
             expect(invocation).toBe(context);
             return b.port.read(input, invocation);
           },
         },
-      ],
-    ]),
+      },
+    ],
     a.port,
   );
   await expect(
@@ -586,10 +586,35 @@ it("preserves an explicitly empty migrated choice instead of adopting a later so
   }
 });
 
+it("opens a mount by its Computer's name or its execute spelling", async () => {
+  const calls: string[] = [];
+  const web = computer("tidal-web", calls);
+  const files = homeFilesRouting([web], web.port);
+  const context = {
+    executionId: "spellings",
+    deadlineAt: null,
+    signal: new AbortController().signal,
+  };
+  for (const mount of ["tidal-web", "tidal_web"])
+    await files.read(
+      { path: `computer://${mount}/notes`, offset: 0, limit: 20 },
+      context,
+    );
+  expect(calls).toEqual(Array(2).fill("tidal-web:read:notes"));
+  await expect(
+    files.read(
+      { path: "computer://elsewhere/notes", offset: 0, limit: 20 },
+      context,
+    ),
+  ).rejects.toThrow(
+    'No attached Computer is named "elsewhere". Attached Computers: "tidal-web".',
+  );
+});
+
 it("round-trips root-relative URI results through the same port", async () => {
   const calls: string[] = [];
   const local = computer("local", calls);
-  const files = homeFilesRouting(new Map([["local", local.port]]), local.port);
+  const files = homeFilesRouting([local], local.port);
   const context = {
     executionId: "round-trip",
     deadlineAt: null,

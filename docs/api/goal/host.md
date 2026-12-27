@@ -17,11 +17,26 @@ type HostGoal = Readonly<{
   objective: string;
   label: string;
   owed: (sessionId) => Effect.Effect<boolean>;
+  replyWaitMs: number;
 }>;
 ```
 
 A goal the host keeps in front of a Session that still owes it something, so it
 never rests on the model remembering to create one.
+
+---
+
+### UnattendedGoalTurn
+
+```ts
+type UnattendedGoalTurn = Readonly<{
+  kind: "setup" | "goal";
+  sessionId: string;
+  turns: number;
+}>;
+```
+
+One goal turn that ran with no person in it, for a host to count.
 
 ## Variables
 
@@ -50,8 +65,9 @@ Ordinary roster when no created-Agent directory is available.
 ```ts
 function goalExtensionFor(
   subagents?,
-  beforeComplete?,
+  admitChange?,
   hostGoal?,
+  onUnattendedTurn?,
 ): RosteredExtensionV0;
 ```
 
@@ -60,11 +76,12 @@ progress.
 
 #### Parameters
 
-| Parameter         | Type                                                                                                                                                                                                                                                                                                                                                                                                                                            | Description                                                            |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `subagents?`      | `Readonly`\<\{ `hasLiveChildCommand`: (`sessionId`) => `boolean`; `read`: (`sessionId`, `limit`) => `Promise`\<`Readonly`\<\{ `agents`: readonly `Readonly`\<\{ `agentId`: `string`; `name`: `string`; `sessionId`: ... \| ...; \}\>[]; `more`: `number`; \}\>\>; `open`: (`agentId`, `signal`) => `Promise`\<`Readonly`\<\{ `agent`: [`SubagentAgent`](../subagents/host.md#subagentagent); `release`: () => `Promise`\<`void`\>; \}\>\>; \}\> | -                                                                      |
-| `beforeComplete?` | (`sessionId`) => `Effect`\<`void`, `ExtensionCommandError`\>                                                                                                                                                                                                                                                                                                                                                                                    | Host admission that must settle before a model may request completion. |
-| `hostGoal?`       | `Readonly`\<\{ `objective`: `string`; `label`: `string`; `owed`: (`sessionId`) => `Effect`\<`boolean`\>; \}\>                                                                                                                                                                                                                                                                                                                                   | The goal the host arms for a Session that owes it.                     |
+| Parameter           | Type                                                                                                                                                                                                                                                                                                                                                                                                                                            | Description                                                                |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `subagents?`        | `Readonly`\<\{ `hasLiveChildCommand`: (`sessionId`) => `boolean`; `read`: (`sessionId`, `limit`) => `Promise`\<`Readonly`\<\{ `agents`: readonly `Readonly`\<\{ `agentId`: `string`; `name`: `string`; `sessionId`: ... \| ...; \}\>[]; `more`: `number`; \}\>\>; `open`: (`agentId`, `signal`) => `Promise`\<`Readonly`\<\{ `agent`: [`SubagentAgent`](../subagents/host.md#subagentagent); `release`: () => `Promise`\<`void`\>; \}\>\>; \}\> | -                                                                          |
+| `admitChange?`      | (`sessionId`) => `Effect`\<`void`, `ExtensionCommandError`\>                                                                                                                                                                                                                                                                                                                                                                                    | Host admission that must settle before a model starts or completes a goal. |
+| `hostGoal?`         | `Readonly`\<\{ `objective`: `string`; `label`: `string`; `owed`: (`sessionId`) => `Effect`\<`boolean`\>; `replyWaitMs`: `number`; \}\>                                                                                                                                                                                                                                                                                                          | The goal the host arms for a Session that owes it.                         |
+| `onUnattendedTurn?` | (`turn`) => `void`                                                                                                                                                                                                                                                                                                                                                                                                                              | Told of each goal turn that settles with no person in it.                  |
 
 #### Returns
 

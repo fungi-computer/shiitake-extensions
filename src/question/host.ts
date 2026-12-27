@@ -10,6 +10,7 @@ import {
   type SettledRunV0,
   type StoredRecordV0,
 } from "@fungi.computer/shiitake/extensions";
+import type { InputSource } from "@fungi.computer/shiitake";
 import { type ExtensionCommandCallerV0 } from "@fungi.computer/session-wire/extensions";
 import {
   AttentionRecipientSchema,
@@ -44,6 +45,7 @@ import {
   recentOutcomeLimit,
   AnswerFlowInput,
   hubApprovalCaller,
+  type AskedInput,
 } from "./contract.js";
 import {
   advanceAnswerFlow,
@@ -163,6 +165,7 @@ const collections = {
     Schema.Struct({
       sessionId: Schema.String,
       outcomes: Schema.Array(ClosedOutcome),
+      personResponses: Schema.optionalKey(Schema.Int),
     }),
     { key: (row) => row.sessionId, index: () => null },
   ),
@@ -333,7 +336,24 @@ function rememberOutcome(
         ? prior.value.outcomes.filter((entry) => entry.askId !== row.askId)
         : []),
     ].slice(0, recentOutcomeLimit);
-    yield* ctx.state.recent.put({ sessionId: row.sessionId, outcomes });
+    yield* ctx.state.recent.put({
+      ...Option.getOrUndefined(prior),
+      sessionId: row.sessionId,
+      outcomes,
+    });
+  });
+}
+
+/** Count one thing a person themselves decided in this Session. */
+function countPersonResponse(ctx: Context, sessionId: string) {
+  return Effect.gen(function* () {
+    const prior = Option.getOrUndefined(yield* ctx.state.recent.get(sessionId));
+    yield* ctx.state.recent.put({
+      ...prior,
+      sessionId,
+      outcomes: prior?.outcomes ?? [],
+      personResponses: (prior?.personResponses ?? 0) + 1,
+    });
   });
 }
 
@@ -728,7 +748,13 @@ function responseIdentity(input: ResponseInput) {
   return { response, payload };
 }
 
-function respond(ctx: Context, sessionId: string, input: ResponseInput) {
+function respond(
+  ctx: Context,
+  sessionId: string,
+  input: ResponseInput,
+  /** The host attests a person sent this request. */
+  fromPerson = false,
+) {
   return Effect.gen(function* () {
     const { response, payload } = responseIdentity(input);
     const receiptDigest = createHash("sha256")
@@ -786,7 +812,12 @@ function respond(ctx: Context, sessionId: string, input: ResponseInput) {
           }),
         );
     }
-    return yield* record(yield* offerResponse(ctx, row, response));
+    const result = yield* offerResponse(ctx, row, response);
+    if (fromPerson && result.result === "accepted") {
+      yield* countPersonResponse(ctx, sessionId);
+      yield* ctx.observe(sessionId);
+    }
+    return yield* record(result);
   });
 }
 
@@ -802,8 +833,10 @@ function respondPerson(
   ctx: Context,
   sessionId: string,
   input: Exclude<ResponseInput, { kind: "agent_answer" }>,
+  inputSource: InputSource | undefined,
 ) {
-  return respond(ctx, sessionId, input).pipe(
+  // A key, an App's server or an Agent may answer too; only a person counts.
+  return respond(ctx, sessionId, input, inputSource === "person").pipe(
     Effect.flatMap((result) =>
       result.result === "refused"
         ? Effect.fail(
@@ -831,7 +864,7 @@ const holdTimerKey = (id: string) => `hold:${id}`;
 /** A hold is cleared this long after its approval would have expired, if nothing released it. */
 const holdExpiryMarginMs = 10 * 60_000;
 
-/** Only the Hub host holds or releases an approval; a human client has no caller. */
+/** Only the Hub host uses these commands; a human client has no caller. */
 function requireHub(
   caller: Readonly<{ agentId: string }> | undefined,
 ): Effect.Effect<void, ExtensionCommandError> {
@@ -840,7 +873,7 @@ function requireHub(
     : Effect.fail(
         new ExtensionCommandError({
           reason: "rejected",
-          message: "Only the Hub host holds or releases an approval",
+          message: "Only the Hub host may use this command",
         }),
       );
 }
@@ -1224,10 +1257,39 @@ function chooseQuestion(ctx: Context, sessionId: string, askId?: string) {
   });
 }
 
+/** Where the Session's card for one question stands, for a host that must not skip it. */
+function askedState(
+  ctx: Context,
+  sessionId: string,
+  input: Schema.Schema.Type<typeof AskedInput>,
+) {
+  return Effect.gen(function* () {
+    const asks = (row: Pick<AskRow, "questions">) =>
+      row.questions.some((question) => question.id === input.questionId);
+    const open = (yield* ctx.state.asks.page({
+      index: sessionId,
+      limit: ctx.config.maximumOpen,
+    })).filter(asks);
+    if (
+      open.some((row) => row.pending === null && row.workId === input.commandId)
+    )
+      return "waiting" as const;
+    if (open.length > 0) return "shown" as const;
+    const recent = yield* ctx.state.recent.get(sessionId);
+    if (Option.isNone(recent)) return "never" as const;
+    for (const { askId } of recent.value.outcomes) {
+      const closed = yield* ctx.state.closed.get(askId);
+      if (Option.isSome(closed) && asks(closed.value)) return "shown" as const;
+    }
+    return "never" as const;
+  });
+}
+
 function answerFlow(
   ctx: Context,
   sessionId: string,
   input: Schema.Schema.Type<typeof AnswerFlowInput>,
+  inputSource: InputSource | undefined,
 ) {
   return Effect.gen(function* () {
     const selection = yield* chooseQuestion(
@@ -1246,7 +1308,7 @@ function answerFlow(
         type: "info",
         message: "That question is no longer available.",
       });
-    return yield* answerQuestion(ctx, sessionId, row, input);
+    return yield* answerQuestion(ctx, sessionId, row, input, inputSource);
   });
 }
 
@@ -1256,6 +1318,7 @@ function answerQuestion(
   sessionId: string,
   row: AskRow | Schema.Schema.Type<typeof ClosedAsk>,
   input: FlowInput,
+  inputSource: InputSource | undefined,
 ) {
   return Effect.gen(function* () {
     const outcome = yield* advanceAnswerFlow(
@@ -1270,12 +1333,17 @@ function answerQuestion(
       input,
     );
     if (outcome.type === "step") return outcome.step;
-    const result = yield* respondPerson(ctx, sessionId, {
-      kind: "answer",
-      askId: outcome.askId,
-      requestId: outcome.requestId,
-      answers: outcome.answers,
-    });
+    const result = yield* respondPerson(
+      ctx,
+      sessionId,
+      {
+        kind: "answer",
+        askId: outcome.askId,
+        requestId: outcome.requestId,
+        answers: outcome.answers,
+      },
+      inputSource,
+    );
     return answerNotice(result);
   });
 }
@@ -1670,19 +1738,27 @@ export function questionExtensionFor(
               .peekPage({ index: sessionId, limit: ctx.config.maximumOpen })
               .filter((row) => row.pending === null)
               .map(project),
-            closed: Option.match(ctx.state.recent.peek(sessionId), {
-              onNone: () => [],
-              onSome: (row) => row.outcomes,
+            ...Option.match(ctx.state.recent.peek(sessionId), {
+              onNone: () => ({ closed: [] }),
+              onSome: ({ outcomes, personResponses }) =>
+                personResponses === undefined
+                  ? { closed: outcomes }
+                  : { closed: outcomes, personResponses },
             }),
           }),
       },
       commands: {
         specs: questionContract.commands,
         handlers: (ctx) => ({
-          answerFlow: ({ sessionId, input }) =>
-            answerFlow(ctx, sessionId, input),
-          answer: ({ sessionId, input }) =>
-            respondPerson(ctx, sessionId, { kind: "answer", ...input }),
+          answerFlow: ({ sessionId, input, inputSource }) =>
+            answerFlow(ctx, sessionId, input, inputSource),
+          answer: ({ sessionId, input, inputSource }) =>
+            respondPerson(
+              ctx,
+              sessionId,
+              { kind: "answer", ...input },
+              inputSource,
+            ),
           answerAgent: ({ sessionId, input, caller }) =>
             caller === undefined
               ? Effect.fail(
@@ -1752,8 +1828,13 @@ export function questionExtensionFor(
                 );
               }),
           },
-          decline: ({ sessionId, input }) =>
-            respondPerson(ctx, sessionId, { kind: "decline", ...input }),
+          decline: ({ sessionId, input, inputSource }) =>
+            respondPerson(
+              ctx,
+              sessionId,
+              { kind: "decline", ...input },
+              inputSource,
+            ),
           // A Hub-parked approval is a wait on a person like any question: it
           // is Session attention, so a goal cannot complete while it is open.
           holdApproval: ({ sessionId, input, caller }) =>
@@ -1778,6 +1859,11 @@ export function questionExtensionFor(
               yield* ctx.observe(sessionId);
               return {};
             }),
+          asked: ({ sessionId, input, caller }) =>
+            requireHub(caller).pipe(
+              Effect.andThen(askedState(ctx, sessionId, input)),
+              Effect.map((state) => ({ state })),
+            ),
           releaseApproval: ({ sessionId, input, caller }) =>
             Effect.gen(function* () {
               yield* requireHub(caller);
@@ -1786,6 +1872,12 @@ export function questionExtensionFor(
                 approvalAttentionId(input.approvalId),
               );
               const id = holdId(sessionId, input.approvalId);
+              // A repeated release finds no hold and counts nothing.
+              if (
+                input.byPerson === true &&
+                Option.isSome(yield* ctx.state.holds.get(id))
+              )
+                yield* countPersonResponse(ctx, sessionId);
               yield* ctx.state.holds.remove(id);
               yield* ctx.timers.cancel(holdTimerKey(id));
               yield* ctx.observe(sessionId);

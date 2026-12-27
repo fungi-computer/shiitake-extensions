@@ -1,4 +1,4 @@
-import type { FilesPort } from "@fungi.computer/knapsack";
+import { selectComputer, type FilesPort } from "@fungi.computer/knapsack";
 import { z } from "zod";
 
 const computerLocator = z
@@ -16,16 +16,29 @@ const computerLocator = z
 
 /** URI names select captured ports; they cannot create or widen authority. */
 export function homeFilesRouting(
-  connections: ReadonlyMap<string, FilesPort>,
+  computers: readonly Readonly<{
+    name: string;
+    attachmentId: string;
+    port: FilesPort;
+  }>[],
   home: FilesPort,
 ): FilesPort {
+  const mounts = computers.map(({ name, attachmentId, port }) => ({
+    name,
+    computerId: attachmentId,
+    port,
+  }));
+  function portOf(mount: string): FilesPort {
+    if (mount === "home") return home;
+    const selection = selectComputer(mounts, mount);
+    if (selection.kind === "refused") throw new Error(selection.reason);
+    return selection.computer.port;
+  }
   function resolve(locator: string) {
     const explicit = /^[A-Za-z][A-Za-z0-9+.-]*:/.test(locator);
     const uri = explicit ? computerLocator.parse(locator) : null;
     const mount = uri === null ? "home" : decodeURIComponent(uri.hostname);
-    const port = mount === "home" ? home : connections.get(mount);
-    if (port === undefined)
-      throw new Error(`Files connection unavailable: ${mount}`);
+    const port = portOf(mount);
     // A URI's leading slash separates the mount from its root-relative path.
     // The selected port still owns containment and its filesystem root.
     const path =

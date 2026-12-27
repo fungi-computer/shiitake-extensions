@@ -1,5 +1,20 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.20.0
+
+### Minor Changes
+
+- Changes since 0.19.0:
+
+  - feat(hub): finish setup only when every step is on record
+
+### Patch Changes
+
+- @fungi.computer/knapsack@0.6.15
+  - @fungi.computer/session-wire@0.2.1
+  - @fungi.computer/shiitake@0.33.1
+  - @fungi.computer/mycelium@0.6.42
+
 ## 0.19.0
 
 ### Minor Changes

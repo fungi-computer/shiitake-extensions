@@ -16,6 +16,7 @@ import { questionHost, questions, mintedId } from "./fixtures/ask.js";
 import {
   hubApprovalCaller,
   questionContract,
+  recentOutcomeLimit,
 } from "../src/question/contract.js";
 
 afterEach(() => vi.useRealTimers());
@@ -1259,6 +1260,42 @@ describe("where a question stands for a host that must not skip it", () => {
       expect(
         await stateOf(host, { questionId: "storage", commandId: asking }),
       ).toEqual({ state: "shown" });
+    } finally {
+      await host.close();
+      store.close();
+    }
+  });
+
+  it("still says shown after many later cards", async () => {
+    const later = recentOutcomeLimit + 1;
+    let asked = 0;
+    const fixture = await questionHost(undefined, {
+      turns: later + 1,
+      program: async (bindings) => {
+        const ask = bindings.question?.ask;
+        if (ask === undefined) throw new Error("question.ask is not offered");
+        const [first] = questions;
+        const id = asked === 0 ? "storage" : `later-${String(asked)}`;
+        asked += 1;
+        return await ask({ mode: "continue", questions: [{ ...first, id }] });
+      },
+    });
+    const { host, store } = fixture;
+    try {
+      let { askId } = await fixture.park();
+      // Each no starts the next turn, which asks something else.
+      for (let at = 0; at < later; at += 1) {
+        await questionOf(host).call("decline", {
+          askId,
+          requestId: `no-${String(at)}`,
+        });
+        await host.drain();
+        ({ askId } = z.object({ askId: z.string() }).parse(fixture.result()));
+      }
+      expect(asked).toBe(later + 1);
+      expect(await stateOf(host, { questionId: "storage" })).toEqual({
+        state: "shown",
+      });
     } finally {
       await host.close();
       store.close();

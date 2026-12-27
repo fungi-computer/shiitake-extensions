@@ -166,6 +166,8 @@ const collections = {
       sessionId: Schema.String,
       outcomes: Schema.Array(ClosedOutcome),
       personResponses: Schema.optionalKey(Schema.Int),
+      /** Question ids a person had their say on, newest first; outlives `outcomes`. */
+      asked: Schema.optionalKey(Schema.Array(Schema.String)),
     }),
     { key: (row) => row.sessionId, index: () => null },
   ),
@@ -286,6 +288,9 @@ function closeAsk(
 /** The longest typed answer kept for the timeline; the Agent still gets all of it. */
 const rememberedTextLimit = 500;
 
+/** Distinct question ids one Session remembers; ids are at most 32 characters. */
+const askedIdLimit = 128;
+
 /** Keep what a closed ask resolved to, so the person's timeline can name it. */
 function rememberOutcome(
   ctx: Context,
@@ -340,6 +345,12 @@ function rememberOutcome(
       ...Option.getOrUndefined(prior),
       sessionId: row.sessionId,
       outcomes,
+      asked: [
+        ...new Set([
+          ...row.questions.map((question) => question.id),
+          ...(Option.getOrUndefined(prior)?.asked ?? []),
+        ]),
+      ].slice(0, askedIdLimit),
     });
   });
 }
@@ -1276,12 +1287,9 @@ function askedState(
       return "waiting" as const;
     if (open.length > 0) return "shown" as const;
     const recent = yield* ctx.state.recent.get(sessionId);
-    if (Option.isNone(recent)) return "never" as const;
-    for (const { askId } of recent.value.outcomes) {
-      const closed = yield* ctx.state.closed.get(askId);
-      if (Option.isSome(closed) && asks(closed.value)) return "shown" as const;
-    }
-    return "never" as const;
+    return Option.getOrUndefined(recent)?.asked?.includes(input.questionId)
+      ? ("shown" as const)
+      : ("never" as const);
   });
 }
 

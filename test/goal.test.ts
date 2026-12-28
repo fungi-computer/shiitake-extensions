@@ -1259,6 +1259,7 @@ it("rechecks a waiting goal on its timer and continues once the child command se
     expect(await host.commands()).toBe(1);
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: startAt + 60_000,
     });
     // Still live at the first check: the goal keeps waiting and re-arms.
@@ -1329,6 +1330,7 @@ it("keeps a waiting goal active when its timer reaches an archived Agent, then c
     expect(await host.commands()).toBe(1);
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: startAt + 120_000,
     });
     archived = false;
@@ -2556,6 +2558,7 @@ it("the fallback timer admits one goal turn", async () => {
     expect(await host.commands()).toBe(1);
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: startAt + 5 * 60_000,
     });
     vi.setSystemTime(startAt + 4 * 60_000);

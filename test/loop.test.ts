@@ -129,6 +129,7 @@ it("controls the identified Loop, not its replacement, and stops only work that 
     });
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: null,
     });
 
@@ -160,6 +161,7 @@ it("controls the identified Loop, not its replacement, and stops only work that 
     expect(await host.userPrompts()).toBe(1);
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: null,
     });
   } finally {
@@ -261,6 +263,7 @@ it("paces a self-paced loop by the model's clamped request and ends when it stop
     });
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: due,
     });
 
@@ -279,6 +282,7 @@ it("paces a self-paced loop by the model's clamped request and ends when it stop
     expect(await host.view()).toEqual(committed);
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: null,
     });
   } finally {
@@ -309,6 +313,7 @@ it("keeps a request made before a mid-run pause and arms it only on resume", asy
     });
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: null,
     });
     await expect(host.loop.call("resume", {})).resolves.toMatchObject({
@@ -317,6 +322,7 @@ it("keeps a request made before a mid-run pause and arms it only on resume", asy
     });
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: due,
     });
   } finally {
@@ -363,6 +369,7 @@ it("runs a fixed interval loop on its cron cadence and coalesces missed occurren
     expect(await host.userPrompts()).toBe(promptsBeforeSettle);
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: null,
     });
     vi.setSystemTime(new Date("2026-09-26T18:30:00Z"));
@@ -384,6 +391,7 @@ it("runs a fixed interval loop on its cron cadence and coalesces missed occurren
     expect(await host.userPrompts()).toBe(promptsBeforeStopSettle);
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: null,
     });
   } finally {
@@ -427,6 +435,7 @@ it("keeps a timer refused during archive resumable until the owner pauses it", a
     expect(await host.userPrompts()).toBe(promptsBeforeSettle);
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: null,
     });
     archived = false;
@@ -509,6 +518,7 @@ it("keeps a failed tick paused and resumes at its recorded retry time", async ()
     });
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: null,
     });
 
@@ -518,6 +528,7 @@ it("keeps a failed tick paused and resumes at its recorded retry time", async ()
     });
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: dueAt,
     });
     vi.setSystemTime(dueAt);
@@ -569,6 +580,7 @@ it("preserves a fixed-interval retry deadline across pause and resume", async ()
     expect(await host.userPrompts()).toBe(promptsBeforeSettle);
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: retryAt,
     });
     vi.setSystemTime(retryAt);
@@ -924,6 +936,7 @@ it("keeps a paused loop paused when its tick is cancelled, and resume runs it ag
     });
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: null,
     });
     await expect(host.loop.call("resume", {})).resolves.toMatchObject({
@@ -1208,6 +1221,7 @@ it("fails a due loop occurrence without recreating its deleted Session", async (
     expect(failed.value?.loop.lastError).toContain("unavailable");
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: null,
     });
     await Effect.runPromise(

@@ -69,6 +69,7 @@ it("admits a due one-shot occurrence once through the door and finishes it", asy
     ]);
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: null,
     });
   } finally {
@@ -122,6 +123,7 @@ it("does not recreate a recurring schedule's deleted Session after its first acc
     expect((await host.extensions.list())[0]?.status).toBe("running");
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: null,
     });
   } finally {
@@ -190,6 +192,7 @@ it("fires a recurring schedule on its cron cadence and coalesces missed occurren
     expect(created.nextDueAt).toBe(Date.parse("2026-09-26T13:00:00Z"));
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: created.nextDueAt,
     });
 
@@ -219,6 +222,7 @@ it("fires a recurring schedule on its cron cadence and coalesces missed occurren
     expect(await userMessages()).toBe(promptsBeforeSettle);
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: null,
     });
     await expect(

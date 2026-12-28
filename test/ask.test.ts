@@ -1656,6 +1656,7 @@ it.each(["wait", "continue"] as const)(
       });
       expect(await host.pendingWork()).toEqual({
         pending: false,
+        queued: false,
         nextWakeAt: null,
       });
       expect(
@@ -1977,6 +1978,7 @@ it.each(["answer", "timer"] as const)(
       ).toEqual([]);
       expect(await host.pendingWork()).toEqual({
         pending: false,
+        queued: false,
         nextWakeAt: null,
       });
     } finally {
@@ -2037,6 +2039,7 @@ it("does not resend a withdrawn follow-up after restart or an exact answer retry
     ).toHaveLength(1);
     expect(await host.pendingWork()).toEqual({
       pending: false,
+      queued: false,
       nextWakeAt: null,
     });
   } finally {

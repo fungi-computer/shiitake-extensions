@@ -1,5 +1,16 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.20.6
+
+### Patch Changes
+
+- Changes since 0.20.5:
+
+  - fix(shiitake): log failed passes through the logger and move status callers
+
+- Updated dependencies
+  - @fungi.computer/shiitake@0.33.7
+
 ## 0.20.5
 
 ### Patch Changes

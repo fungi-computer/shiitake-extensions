@@ -788,7 +788,9 @@ it("waits one limit for a silent Computer and does not ask it again behind itsel
       return Promise.resolve();
     },
   );
-  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  // Advancing timers must not expire Home's five-minute shared-read window
+  // while this loop is waiting for real asynchronous work to finish.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     for (const requests of [1, 2]) {
       const turn = { ended: false };

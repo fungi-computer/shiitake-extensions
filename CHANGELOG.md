@@ -1,5 +1,20 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.20.15
+
+### Patch Changes
+
+- Changes since 0.20.14:
+
+  - fix(computer): keep a forced stop saving and end every sync that goes quiet
+
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/session-wire@0.3.0
+  - @fungi.computer/shiitake@0.34.0
+  - @fungi.computer/knapsack@0.6.27
+  - @fungi.computer/mycelium@0.6.48
+
 ## 0.20.14
 
 ### Patch Changes

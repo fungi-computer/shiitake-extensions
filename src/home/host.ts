@@ -21,6 +21,8 @@ import { homeFilesRouting } from "./routing.js";
 
 /** Past the 45 seconds a read may wait for a Computer that is starting. */
 const instructionsLimitMs = 60_000;
+/** A read that never ends is given up on, and the next run asks again. */
+const sharedReadMs = 5 * 60_000;
 
 /** Already-scoped authority supplied by the host, never constructed by Home. */
 export type HomeComputer = Readonly<{
@@ -81,6 +83,33 @@ export function homeExtension(options: {
   // release the captured prose with the run, including failure and cancellation.
   const prompts = new WeakMap<RunIdentityV0, string>();
   const instructions = new WeakMap<RunIdentityV0, readonly string[]>();
+  // The read under way for each Home. A call into the Computer does not stop on
+  // a signal, so a later run joins it instead of queueing another behind it.
+  const reading = new Map<
+    string,
+    Readonly<{ since: number; text: Promise<readonly string[] | null> }>
+  >();
+  const readHome = (selected: HomeComputer, run: RunIdentityV0) => {
+    const current = reading.get(selected.attachmentId);
+    if (current !== undefined && Date.now() - current.since < sharedReadMs)
+      return current.text;
+    const text = (async () => {
+      await options.computers.chosen?.(selected, run);
+      return loadHomeInstructions({
+        port: selected.port,
+        executionId: `home-instructions/${run.workId}`,
+        signal: AbortSignal.timeout(instructionsLimitMs),
+      });
+    })();
+    const started = { since: Date.now(), text };
+    reading.set(selected.attachmentId, started);
+    const forget = () => {
+      if (reading.get(selected.attachmentId) === started)
+        reading.delete(selected.attachmentId);
+    };
+    void text.then(forget, forget);
+    return text;
+  };
   return defineExtension({ id: homeContract.id, version: "1.0.0" })
     .config(config)
     .state({ version: 1, migrations: {}, collections })
@@ -139,20 +168,15 @@ export function homeExtension(options: {
           port: homeFilesRouting(computers, selected.port),
         }).tools;
         // Home's files are read once for this run, after the state transaction.
-        await options.computers.chosen?.(selected, run);
-        // A Computer that does not answer must not hold the run for ever.
+        // One limit covers the host's work and the read: a Computer that does
+        // not answer must not hold the run for ever.
         return answerWithin(
           {
             service: "The Home Computer",
             ms: instructionsLimitMs,
             note: "Its AGENTS.md was not read for this run.",
           },
-          (signal) =>
-            loadHomeInstructions({
-              port: selected.port,
-              executionId: `home-instructions/${run.workId}`,
-              signal,
-            }),
+          () => readHome(selected, run),
         ).then(
           (text) => {
             if (text !== null) instructions.set(run, text);

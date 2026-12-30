@@ -8,7 +8,7 @@ import type { FilesPort } from "@fungi.computer/knapsack";
 import { fromTypedSandbox } from "@fungi.computer/mycelium/typed-sandbox";
 import { bindSessionExtension } from "@fungi.computer/session-wire";
 import * as Effect from "effect/Effect";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { homeContract } from "../src/home/contract.js";
 import { selectHome } from "../src/home/client.js";
 import {
@@ -106,7 +106,11 @@ function computer(
   return { name, attachmentId: `att_${name}`, port: patch ? patchPort : port };
 }
 
-async function fixture(initial: readonly HomeComputer[], allowed = true) {
+async function fixture(
+  initial: readonly HomeComputer[],
+  allowed = true,
+  chosen: () => Promise<void> = () => Promise.resolve(),
+) {
   const store = sqliteOwner();
   const faux = fauxModel([]);
   let computers = initial;
@@ -121,6 +125,7 @@ async function fixture(initial: readonly HomeComputer[], allowed = true) {
         captures += 1;
         return computers;
       },
+      chosen,
     },
   });
   const host = await openAgent(
@@ -754,6 +759,55 @@ it("names an unreadable file in the section and still runs the Agent", async () 
     // The cause is not copied into the prompt.
     expect(prompt).not.toContain("suspended");
   } finally {
+    await test.close();
+  }
+});
+
+it("waits one limit for a silent Computer and does not ask it again behind itself", async () => {
+  let asked = 0;
+  let prepared = 0;
+  const silent = computer("a", []);
+  const test = await fixture(
+    [
+      {
+        ...silent,
+        port: {
+          ...silent.port,
+          read: (input, context) => {
+            if (!instructionPath(input.path))
+              return silent.port.read(input, context);
+            asked += 1;
+            return new Promise<never>(() => undefined);
+          },
+        },
+      },
+    ],
+    true,
+    () => {
+      prepared += 1;
+      return Promise.resolve();
+    },
+  );
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    for (const requests of [1, 2]) {
+      const turn = { ended: false };
+      const run = test.run().finally(() => {
+        turn.ended = true;
+      });
+      await vi.waitFor(() => {
+        expect(asked).toBe(1);
+      });
+      // The limit is armed once the run reaches Home; step until it ends.
+      while (!turn.ended) await vi.advanceTimersByTimeAsync(1_000);
+      await run;
+      expect(test.prompts).toHaveLength(requests);
+      expect(test.prompts.at(-1)).toContain("AGENTS.md was not read");
+    }
+    expect(prepared).toBe(1);
+    expect(asked).toBe(1);
+  } finally {
+    vi.useRealTimers();
     await test.close();
   }
 });

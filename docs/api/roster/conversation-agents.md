@@ -8,24 +8,6 @@
 
 # roster/conversation-agents
 
-## Type Aliases
-
-### SendingDirectory
-
-```ts
-type SendingDirectory = Omit<AgentControlDirectory, "open"> & Readonly<{
-  open: (agentId, signal) => Promise<Readonly<{
-     agent: Readonly<{
-        session: (sessionId) => Pick<..., ...>;
-     }>;
-     release: () => Promise<void>;
-  }>>;
-}>;
-```
-
-The directory a conversation sends through; opening a recipient only needs its
-Sessions' extension doors.
-
 ## Functions
 
 ### assertOrdinaryAgentCreation()
@@ -114,6 +96,7 @@ function oysterAgentExtensions(
     capabilities: readonly ExtensionCapabilityV0[];
     grantKey?: string;
   }>[];
+  promptForRun?: (extensionId, run) => boolean;
 }>;
 ```
 
@@ -131,4 +114,5 @@ host that can read skills where its Agent works adds them.
 
 `Readonly`\<\{ `roster`: readonly `RosteredExtensionV0`[]; `grants`: readonly
 `Readonly`\<\{ `id`: `string` & `Brand`\<`"ExtensionId"`\>; `capabilities`:
-readonly `ExtensionCapabilityV0`[]; `grantKey?`: `string`; \}\>[]; \}\>
+readonly `ExtensionCapabilityV0`[]; `grantKey?`: `string`; \}\>[];
+`promptForRun?`: (`extensionId`, `run`) => `boolean`; \}\>

@@ -189,6 +189,22 @@ it("says in the chat that a stopped loop waits, and how to go on or end it", () 
   });
 });
 
+it("offers Resume beside the unknown-origin pause reason", () => {
+  const reason =
+    "Paused: we cannot tell who started this. Press Resume to run it as you.";
+  const result = endedOrWaiting({
+    state: "paused",
+    reason,
+    prompt: "Check the kiln ".repeat(200),
+  });
+  expect(result.panel[0]?.detail?.startsWith(reason)).toBe(true);
+  expect(result.panel[0]?.actions).toContainEqual({
+    id: "loop",
+    label: "Resume",
+    input: { action: "resume" },
+  });
+});
+
 it("keeps the waiting row to one line for a long prompt", () => {
   const detail = endedOrWaiting({
     state: "paused",

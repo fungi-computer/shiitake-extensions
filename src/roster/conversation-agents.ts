@@ -53,26 +53,6 @@ const maxWatchedCommands = 64;
 const pollMs = 2_000;
 const maxWatchMs = 30 * 60_000;
 
-/** The directory a conversation sends through; opening a recipient only needs its Sessions' extension doors. */
-export type SendingDirectory = Omit<AgentControlDirectory, "open"> &
-  Readonly<{
-    /** Open the recipient's Session extension door for goal adoption. */
-    open: (
-      agentId: string,
-      signal: AbortSignal,
-    ) => Promise<
-      Readonly<{
-        /** Recipient Agent with a Session extension door. */
-        agent: Readonly<{
-          /** Address a recipient Session without loading its conversation. */
-          session: (sessionId: string) => Pick<Session, "extension">;
-        }>;
-        /** Release the acquired recipient without stopping its work. */
-        release: () => Promise<void>;
-      }>
-    >;
-  }>;
-
 /** The objective of a delegated lane: the named goal, else the send's first line. */
 function laneObjective(text: string, goal: string | undefined): string {
   const named = goal?.trim();
@@ -150,7 +130,7 @@ export function createConversationAgents(
     );
   }
   /** The Agent's directory: it names its caller and watches accepted sends. */
-  function recording<Directory extends SendingDirectory>(
+  function recording<Directory extends Pick<AgentControlDirectory, "send">>(
     directory: Directory,
   ): Directory {
     const { send } = directory;
@@ -174,26 +154,8 @@ export function createConversationAgents(
                 sessionId,
                 accepted.commandId,
               );
-            // A send that opens a new Session puts it under a goal, so the
-            // lane keeps working until it reports complete or blocked. A
-            // retry replays the same request id, so the goal is set once.
-            if (
-              task.delivery === "followUp" &&
-              task.sessionId === undefined &&
-              task.goal !== false &&
-              sessionId !== undefined
-            ) {
-              const opened = await directory.open(task.agentId, signal);
-              try {
-                await adoptDelegatedGoal(opened.agent.session(sessionId), {
-                  text: task.text,
-                  goal: task.goal,
-                  commandId: accepted.commandId,
-                });
-              } finally {
-                await opened.release();
-              }
-            }
+            // The recipient owns goal adoption. Reopening its extension door
+            // here can turn accepted mail into a failed send across hosts.
           }
           return accepted;
         },

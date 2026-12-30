@@ -119,6 +119,10 @@ export default defineClientEntry(loopContract, {
             .join("\n")
             .slice(0, 1024),
           tone: tone(loop),
+          actions:
+            loop.state === "paused"
+              ? [{ id: "loop", label: "Resume", input: { action: "resume" } }]
+              : [],
         },
         ...(loop.lastError === null
           ? []

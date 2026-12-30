@@ -412,7 +412,47 @@ it("retains ordinary creation admission and the base roster plus subagent grant"
   }
 });
 
-it("a sessionless send puts the recipient's new Session under a goal; goal:false and existing Sessions do not", async () => {
+it.each([undefined, false, "Ship the fern lane"] as const)(
+  "returns accepted mail without reopening its recipient for goal intent %s",
+  async (goal) => {
+    const fixture = sqliteOwner();
+    try {
+      const accepted = {
+        status: "accepted" as const,
+        commandId: "accepted-work",
+        sessionId: "recipient-session",
+      };
+      const open = vi.fn(() =>
+        Promise.reject(new Error("Recipient extension door is unavailable")),
+      );
+      const send: NonNullable<AgentControlDirectory["send"]> = () =>
+        Promise.resolve(accepted);
+      const recorded = createConversationAgents(
+        fixture.owner,
+        () => "maker",
+      ).recording({
+        ...directory(),
+        send,
+        open,
+      });
+      let input: Parameters<typeof send>[0] = {
+        agentId: "child",
+        requestId: "accepted-once",
+        text: "Build the fern lane",
+        delivery: "followUp",
+      };
+      if (goal !== undefined) input = { ...input, goal };
+      await expect(
+        recorded.send(input, "parent", new AbortController().signal),
+      ).resolves.toEqual(accepted);
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      fixture.close();
+    }
+  },
+);
+
+it("the recipient adopts a new Session's goal; the sender only records its receipt", async () => {
   const fixture = sqliteOwner();
   const childStore = sqliteOwner();
   const child = await openAgent(childStore.owner, grantAll([goalExtension]));
@@ -430,6 +470,12 @@ it("a sessionless send puts the recipient's new Session under a goal; goal:false
           delivery: "followUp",
         }),
       );
+      if (task.delivery === "followUp" && task.sessionId === undefined)
+        await adoptDelegatedGoal(child.session(sessionId), {
+          text: task.text,
+          goal: task.goal,
+          commandId: admitted.commandId,
+        });
       return { ...admitted, sessionId };
     };
     const host = {

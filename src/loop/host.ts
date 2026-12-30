@@ -19,6 +19,7 @@ import {
   type SendInputV0,
   type StoredRecordV0,
 } from "@fungi.computer/shiitake/extensions";
+import { countAutomationCauses } from "../internal/count-automation-causes.js";
 import { JsonValueSchema } from "@fungi.computer/session-wire/json-value";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -500,12 +501,57 @@ function settle(ctx: Context, run: SettledRunV0) {
  * Send one due occurrence. Its request id is `loopId:dueAt`, so a retried
  * delivery replays at the door instead of admitting twice.
  */
-function fire(ctx: Context, sessionId: string, dueAt: number, now: number) {
+/** Ask the host, outside the transaction, before the prompt is sent again. */
+function prepareFire(
+  ctx: Context,
+  sessionId: string,
+  dueAt: number,
+  now: number,
+) {
+  return Effect.gen(function* () {
+    const found = ctx.state.read(({ loops }) => loops.get(sessionId));
+    const held =
+      Option.isSome(found) && found.value.state === "active"
+        ? yield* ctx.repeatHeld({
+            sessionId,
+            continuesWorkIds: [found.value.commandId],
+          })
+        : null;
+    return fire(ctx, sessionId, dueAt, now, held);
+  });
+}
+
+/** Stop repeating and say why. A person resumes it. */
+function holdLoop(ctx: Context, loop: LoopRow, reason: string, now: number) {
+  return Effect.gen(function* () {
+    yield* ctx.timers.cancel(loop.sessionId);
+    yield* commitLoop(ctx, {
+      ...loop,
+      state: "paused",
+      waitsForAnswer: false,
+      requested: null,
+      reason,
+      nextDueAt: now,
+      lastError: null,
+      consecutiveFailures: 0,
+    });
+    yield* ctx.observe(loop.sessionId);
+  });
+}
+
+function fire(
+  ctx: Context,
+  sessionId: string,
+  dueAt: number,
+  now: number,
+  held: string | null,
+) {
   return Effect.gen(function* () {
     const found = yield* ctx.state.loops.get(sessionId);
     if (Option.isNone(found) || found.value.state !== "active") return;
     const loop = found.value;
     if (loop.nextDueAt !== dueAt) return;
+    if (held !== null) return yield* holdLoop(ctx, loop, held, now);
     // A tick still waiting or running stands for this moment too: a slow loop
     // skips moments, it never collects a queue of paid runs.
     if (
@@ -804,8 +850,13 @@ function resumeLoop(ctx: Context, sessionId: string) {
       return yield* Effect.fail(conflict("Session loop is not paused"));
     const now = yield* Clock.currentTimeMillis;
     const due = yield* resumeAt(loop, now);
+    const claimed = yield* ctx.claimUnknownWork({
+      sessionId,
+      workIds: [loop.commandId],
+    });
     const active: LoopRow = {
       ...loop,
+      commandId: claimed ?? loop.commandId,
       state: "active",
       waitsForAnswer: false,
       reason: null,
@@ -1116,7 +1167,10 @@ export const loopExtension: RosteredExtensionV0 = defineExtension({
     hooks: {
       onSettled: (ctx, page) =>
         Effect.forEach(page, (run) => settle(ctx, run), { discard: true }),
-      onTimer: (ctx, timer) => fire(ctx, timer.key, timer.dueAt, timer.firedAt),
+      onTimer: {
+        prepare: (ctx, timer) =>
+          prepareFire(ctx, timer.key, timer.dueAt, timer.firedAt),
+      },
     },
     tools: (ctx, { sessionId, workId }) =>
       Effect.succeed(Option.some(loopModule(ctx, sessionId, workId))),
@@ -1126,6 +1180,15 @@ export const loopExtension: RosteredExtensionV0 = defineExtension({
         pauseLoop: ({ input }) => controlIdentifiedLoop(ctx, input, "pause"),
         resumeLoop: ({ input }) => controlIdentifiedLoop(ctx, input, "resume"),
         stopLoop: ({ input }) => controlIdentifiedLoop(ctx, input, "stop"),
+        causes: () =>
+          countAutomationCauses(ctx.state.loops, {
+            key: (loop) => loop.sessionId,
+            cause: (loop) =>
+              ctx.workCause({
+                sessionId: loop.sessionId,
+                workIds: [loop.commandId],
+              }),
+          }),
         list: ({ input }) =>
           ctx.state.loops
             .page({ after: input.after, limit: input.limit ?? 64 })

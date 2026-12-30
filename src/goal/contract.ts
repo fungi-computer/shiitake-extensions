@@ -1,5 +1,6 @@
 import { ExtensionId } from "@fungi.computer/session-wire/extension-contract";
 import * as Schema from "effect/Schema";
+import { AutomationCauses } from "../internal/automation-causes.js";
 
 import { CatalogStep } from "../internal/catalog.js";
 
@@ -226,6 +227,15 @@ export const goalContract = {
           reason: Schema.Literals(["not_delegator", "not_paused_by_delegator"]),
         }),
       ]),
+    },
+    /** Count this Agent's live goals by the cause of the work each continues. */
+    causes: {
+      /** The Agent owns every Session's goal. */
+      scope: "agent",
+      /** No arguments. */
+      input: Schema.Struct({}),
+      /** Counts only. */
+      output: AutomationCauses,
     },
     /** Open or answer the human goal controls. */
     goal: {

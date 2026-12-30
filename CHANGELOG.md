@@ -1,5 +1,29 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.21.0
+
+### Minor Changes
+
+- Changes since 0.20.18:
+
+  - fix(hub): attest schedule Resume only from the member door
+  - fix(agents): retain queued custody and recipient-owned goals
+  - fix(extensions): resume unknown automations as the current member
+  - fix(oyster): hold outside work to its channel's choice at every call
+  - feat(oyster): count an Agent's automations by the cause of their work
+  - fix(channels): treat every outside writer as a stranger to the owner
+  - feat(channels): choose outside access without private prompt context
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/mycelium@0.6.52
+  - @fungi.computer/session-wire@0.3.4
+  - @fungi.computer/shiitake@0.36.0
+  - @fungi.computer/knapsack@0.6.31
+
 ## 0.20.18
 
 ### Patch Changes

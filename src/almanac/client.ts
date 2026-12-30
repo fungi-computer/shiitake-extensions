@@ -59,9 +59,9 @@ export default defineClientEntry(almanacContract, {
                 id: schedule.id,
                 title: `${cadence(schedule)} · ${schedule.state === "paused" ? "paused" : `next ${due(schedule)}`}`,
                 detail: [
+                  schedule.lastError,
                   schedule.prompt,
                   schedule.cron?.timeZone ?? null,
-                  schedule.lastError,
                 ]
                   .filter((part) => part !== null)
                   .join("\n")

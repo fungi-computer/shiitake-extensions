@@ -4,6 +4,12 @@ import * as Struct from "effect/Struct";
 import type * as z from "zod";
 
 import { almanacContract } from "../almanac/contract.js";
+import { goalContract } from "../goal/contract.js";
+import {
+  addAutomationCauses,
+  noAutomationCauses,
+  type AutomationCauses,
+} from "../internal/automation-causes.js";
 import {
   loopContract,
   loopIntervalWords,
@@ -141,4 +147,22 @@ export async function controlAgentSchedule(
         loopId: row.schedule.loopId,
         state: row.schedule.state,
       };
+}
+
+export type { AutomationCauses };
+
+/**
+ * One already-admitted Agent's live goals, loops and schedules, counted by the
+ * cause of the work each would continue. A kind the Agent does not run makes
+ * the read fail rather than count as none.
+ */
+export async function readAutomationCauses(
+  owner: Pick<SessionAgent, "extensions">,
+): Promise<AutomationCauses> {
+  const counted = await Promise.all([
+    bindAgentExtension(owner, goalContract).call("causes", {}),
+    bindAgentExtension(owner, loopContract).call("causes", {}),
+    bindAgentExtension(owner, almanacContract).call("causes", {}),
+  ]);
+  return counted.reduce(addAutomationCauses, noAutomationCauses);
 }

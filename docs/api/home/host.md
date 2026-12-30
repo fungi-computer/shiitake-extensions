@@ -34,6 +34,30 @@ Hosts admit Home explicitly; no other extension receives the Files slot.
 
 ## Functions
 
+### withoutFirstConversation()
+
+```ts
+function withoutFirstConversation(text): string;
+```
+
+AGENTS.md without the section that has every new conversation start setup: a
+heading about the first conversation whose text names the setup skill, up to the
+next heading of its level or above. The Agent may have reworded either line. A
+person's own section of that name does not name the skill, so it stays, as does
+every other line.
+
+#### Parameters
+
+| Parameter | Type     |
+| --------- | -------- |
+| `text`    | `string` |
+
+#### Returns
+
+`string`
+
+---
+
 ### resolveHome()
 
 ```ts
@@ -85,13 +109,15 @@ Agent-scope choice with per-run tools and prompt over one captured table.
 
 #### Parameters
 
-| Parameter                    | Type                                                                                                                                                                                                                                                     | Description                                                                                                                 |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `options`                    | \{ `computers`: \{ `read`: (`context`) => readonly `Readonly`\<\{ `name`: `string`; `attachmentId`: `string`; `port`: `FilesPort`; \}\>[]; `prepare?`: (`context`) => `Promise`\<`void`\>; `chosen?`: (`home`, `context`) => `Promise`\<`void`\>; \}; \} | -                                                                                                                           |
-| `options.computers`          | \{ `read`: (`context`) => readonly `Readonly`\<\{ `name`: `string`; `attachmentId`: `string`; `port`: `FilesPort`; \}\>[]; `prepare?`: (`context`) => `Promise`\<`void`\>; `chosen?`: (`home`, `context`) => `Promise`\<`void`\>; \}                     | -                                                                                                                           |
-| `options.computers.read`     | (`context`) => readonly `Readonly`\<\{ `name`: `string`; `attachmentId`: `string`; `port`: `FilesPort`; \}\>[]                                                                                                                                           | Read the table inside the synchronous Home choice transaction.                                                              |
-| `options.computers.prepare?` | (`context`) => `Promise`\<`void`\>                                                                                                                                                                                                                       | Optional host preparation before run-scoped Files capture.                                                                  |
-| `options.computers.chosen?`  | (`home`, `context`) => `Promise`\<`void`\>                                                                                                                                                                                                               | Host work on the chosen Home just before its instruction files load. It must not throw: a failure here never stops the run. |
+| Parameter                        | Type                                                                                                                                                                                                                                                                                                                                 | Description                                                                                                                               |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `options`                        | \{ `computers`: \{ `read`: (`context`) => readonly `Readonly`\<\{ `name`: `string`; `attachmentId`: `string`; `port`: `FilesPort`; \}\>[]; `outsider`: (`run`) => `boolean`; `offersFiles?`: (`context`) => `boolean`; `prepare?`: (`context`) => `Promise`\<`void`\>; `chosen?`: (`home`, `context`) => `Promise`\<`void`\>; \}; \} | -                                                                                                                                         |
+| `options.computers`              | \{ `read`: (`context`) => readonly `Readonly`\<\{ `name`: `string`; `attachmentId`: `string`; `port`: `FilesPort`; \}\>[]; `outsider`: (`run`) => `boolean`; `offersFiles?`: (`context`) => `boolean`; `prepare?`: (`context`) => `Promise`\<`void`\>; `chosen?`: (`home`, `context`) => `Promise`\<`void`\>; \}                     | -                                                                                                                                         |
+| `options.computers.read`         | (`context`) => readonly `Readonly`\<\{ `name`: `string`; `attachmentId`: `string`; `port`: `FilesPort`; \}\>[]                                                                                                                                                                                                                       | Read the table inside the synchronous Home choice transaction.                                                                            |
+| `options.computers.outsider`     | (`run`) => `boolean`                                                                                                                                                                                                                                                                                                                 | True for work of someone outside the Team: no setup section reaches them.                                                                 |
+| `options.computers.offersFiles?` | (`context`) => `boolean`                                                                                                                                                                                                                                                                                                             | Whether this Session may use Home's files. A refused one still loads the AGENTS.md only, and is told nothing about Home or its Computers. |
+| `options.computers.prepare?`     | (`context`) => `Promise`\<`void`\>                                                                                                                                                                                                                                                                                                   | Optional host preparation before run-scoped Files capture.                                                                                |
+| `options.computers.chosen?`      | (`home`, `context`) => `Promise`\<`void`\>                                                                                                                                                                                                                                                                                           | Host work on the chosen Home just before its instruction files load. It must not throw: a failure here never stops the run.               |
 
 #### Returns
 

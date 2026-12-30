@@ -123,6 +123,8 @@ export async function openAgent(
       | "recipientStatus"
       | "recipientParent"
       | "createdBy"
+      | "holdRepeat"
+      | "meta"
     >
   > = {},
   logger?: Logger.Logger<unknown, unknown>,

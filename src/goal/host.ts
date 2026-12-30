@@ -17,6 +17,7 @@ import {
   type FiredTimerV0,
   type SettledRunV0,
 } from "@fungi.computer/shiitake/extensions";
+import { countAutomationCauses } from "../internal/count-automation-causes.js";
 import { type ExtensionCommandCallerV0 } from "@fungi.computer/session-wire/extensions";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -379,6 +380,11 @@ function changeActivity(
   });
 }
 
+/** The works a goal turn continues: its cause, then its latest turn. */
+function continuedWork(goal: GoalRow): readonly (string | null)[] {
+  return [...new Set([goal.causalWorkId ?? null, goal.trackedWorkId])];
+}
+
 /** Send one continuation turn if the Session is idle; returns the new row. */
 function continueIfIdle(ctx: Context, goal: GoalRow, requestId: string) {
   return ctx
@@ -387,9 +393,7 @@ function continueIfIdle(ctx: Context, goal: GoalRow, requestId: string) {
       requireExistingSession: true,
       when: "idle",
       correlation: goal.revision,
-      continuesWorkIds: [
-        ...new Set([goal.causalWorkId ?? null, goal.trackedWorkId]),
-      ],
+      continuesWorkIds: continuedWork(goal),
       prompt: {
         text: `Goal turn · ${goal.objective}`,
         requestId,
@@ -1339,10 +1343,18 @@ function resumeGoal(ctx: Context, sessionId: string): CommandStep<Goal> {
     // A human resume is the retry: it clears the stop and admits one
     // continuation if the Session is idle.
     const resumed = yield* changeActivity(ctx, sessionId, "active");
+    const claimed = yield* ctx.claimUnknownWork({
+      sessionId,
+      workIds: continuedWork(resumed),
+    });
+    const owned =
+      claimed === null
+        ? resumed
+        : { ...resumed, trackedWorkId: claimed, causalWorkId: claimed };
     const continued = yield* continueIfIdle(
       ctx,
-      resumed,
-      `goal-resume:${resumed.revision}:${resumed.trackedWorkId}`,
+      owned,
+      `goal-resume:${owned.revision}:${owned.trackedWorkId}`,
     );
     yield* commitGoal(ctx, continued);
     return committed(continued);
@@ -1550,8 +1562,16 @@ function humanGoal(
           { action: "set", requestId: yield* freshRequestId },
           "objective",
         );
+      const cause = yield* ctx.workCause({
+        sessionId,
+        workIds: continuedWork(current),
+      });
       return ask(
-        goalMenuPrompt(committed(current), yield* Clock.currentTimeMillis),
+        goalMenuPrompt(
+          committed(current),
+          yield* Clock.currentTimeMillis,
+          cause === "unknown" || cause === "unrecorded",
+        ),
         {},
         "action",
       );
@@ -1808,6 +1828,15 @@ export function goalExtensionFor(
               personOnly(caller, clearGoal(ctx, sessionId).pipe(Effect.as({}))),
             set: ({ sessionId, input, caller }) =>
               personOnly(caller, setGoal(ctx, sessionId, input)),
+            causes: () =>
+              countAutomationCauses(ctx.state.goals, {
+                key: (goal) => goal.sessionId,
+                cause: (goal) =>
+                  ctx.workCause({
+                    sessionId: goal.sessionId,
+                    workIds: continuedWork(goal),
+                  }),
+              }),
           }),
         },
       })

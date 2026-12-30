@@ -8,6 +8,33 @@
 
 # schedules/client
 
+## Type Aliases
+
+### AutomationCauses
+
+```ts
+type AutomationCauses = Struct<{
+  unrecorded: Int;
+  unknown: Int;
+  outside: Int;
+  member: Int;
+}>;
+```
+
+How many live repeating prompts continue work of each recorded cause. Counts
+only: no id, name or text crosses this shape.
+
+---
+
+### AutomationCauses
+
+```ts
+type AutomationCauses = typeof AutomationCauses.Type;
+```
+
+How many live repeating prompts continue work of each recorded cause. Counts
+only: no id, name or text crosses this shape.
+
 ## Functions
 
 ### readAgentSchedulePage()
@@ -226,3 +253,31 @@ Control an already-admitted owner; manage-only callers receive no read content.
 \| \{ `agentId`: `string`; `kind`: `"loop"`; `sessionId`: `string`; `loopId`:
 `string`; `state`: `"cancelled"` \| `"active"` \| `"paused"` \| `"finished"` \|
 `"failed"`; \}\>
+
+---
+
+### readAutomationCauses()
+
+```ts
+function readAutomationCauses(owner): Promise<{
+  unrecorded: number;
+  unknown: number;
+  outside: number;
+  member: number;
+}>;
+```
+
+One already-admitted Agent's live goals, loops and schedules, counted by the
+cause of the work each would continue. A kind the Agent does not run makes the
+read fail rather than count as none.
+
+#### Parameters
+
+| Parameter | Type                                     |
+| --------- | ---------------------------------------- |
+| `owner`   | `Pick`\<`SessionAgent`, `"extensions"`\> |
+
+#### Returns
+
+`Promise`\<\{ `unrecorded`: `number`; `unknown`: `number`; `outside`: `number`;
+`member`: `number`; \}\>

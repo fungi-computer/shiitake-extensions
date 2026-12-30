@@ -67,7 +67,7 @@ it("keeps failure details and reports overflow within the shared row budget", ()
   expect(result.panel).toHaveLength(16);
   expect(result.panel[0]).toMatchObject({
     tone: "error",
-    detail: "Summarise my inbox\nEurope/Berlin\nModel unavailable",
+    detail: "Model unavailable\nSummarise my inbox\nEurope/Berlin",
   });
   expect(result.panel[15]?.title).toContain("3 more schedules");
 });

@@ -1,5 +1,6 @@
 import { ExtensionId } from "@fungi.computer/session-wire/extension-contract";
 import * as Schema from "effect/Schema";
+import { AutomationCauses } from "../internal/automation-causes.js";
 import { CatalogStep } from "../internal/catalog.js";
 import { Prompt, SessionId } from "../internal/schedule-fields.js";
 import {
@@ -110,6 +111,15 @@ export const almanacContract = {
       input: ScheduleRef,
       /** Decode the schedule or its absence. */
       output: Schema.NullOr(Schedule),
+    },
+    /** Count this Agent's live schedules by the cause of the work each continues. */
+    causes: {
+      /** The Agent owns every Session's schedules. */
+      scope: "agent",
+      /** No arguments. */
+      input: Schema.Struct({}),
+      /** Counts only. */
+      output: AutomationCauses,
     },
     /** Read a bounded page of schedules after an optional identity. */
     list: {

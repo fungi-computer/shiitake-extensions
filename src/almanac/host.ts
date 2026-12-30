@@ -15,6 +15,7 @@ import {
   type RosteredExtensionV0,
   type SendInputV0,
 } from "@fungi.computer/shiitake/extensions";
+import { countAutomationCauses } from "../internal/count-automation-causes.js";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -57,6 +58,8 @@ const collections = {
       ),
       /** The first occurrence may start this conversation: it did not exist yet. */
       startsSession: Schema.optionalKey(Schema.Boolean),
+      /** A member's new cause, until the first resumed occurrence is admitted. */
+      resumed: Schema.optionalKey(Schema.Boolean),
     }),
     { key: (source) => source.scheduleId },
   ),
@@ -100,6 +103,21 @@ function sameSchedule(left: Schedule, right: Schedule): boolean {
     left.cron?.timeZone === right.cron?.timeZone &&
     (left.cron !== null || left.nextDueAt === right.nextDueAt)
   );
+}
+
+/**
+ * The works the next occurrence continues. A schedule with no source row
+ * predates them, so its cause is unknown; one a person made continues none.
+ */
+function continuedWork(
+  schedule: Schedule,
+  source: Option.Option<Readonly<{ workId: string | null; resumed?: boolean }>>,
+): readonly (string | null)[] | undefined {
+  if (Option.isSome(source) && source.value.resumed === true)
+    return [source.value.workId];
+  const prior = schedule.lastCommandId ?? Option.getOrNull(source)?.workId;
+  if (prior != null) return [prior];
+  return Option.isNone(source) ? [null] : undefined;
 }
 
 /** Create or replay one schedule; its request id is its identity. */
@@ -241,6 +259,28 @@ function resumeSchedule(ctx: Context, scheduleId: string): Step<Schedule> {
     const back = resumed(schedule, now);
     if (Result.isFailure(back))
       return yield* Effect.fail(rejected("invalid", back.failure.message));
+    const source = yield* ctx.state.sources.get(schedule.id);
+    const claimed = yield* ctx.claimUnknownWork({
+      sessionId: schedule.sessionId,
+      workIds: [
+        ...new Set([
+          ...(continuedWork(schedule, source) ?? []),
+          ...(Option.getOrUndefined(source)?.workId == null
+            ? []
+            : [Option.getOrThrow(source).workId]),
+        ]),
+      ],
+    });
+    if (claimed !== null)
+      yield* ctx.state.sources.put({
+        ...Option.getOrUndefined(source),
+        scheduleId: schedule.id,
+        workId: claimed,
+        resumed: true,
+        // Keep the existing first-occurrence rule. A schedule whose Session
+        // was deleted still has lastCommandId and cannot recreate it.
+        startsSession: mayStartSession(source),
+      });
     yield* ctx.state.schedules.put(back.success);
     yield* ctx.timers.set(schedule.id, back.success.nextDueAt);
     return back.success;
@@ -280,11 +320,44 @@ const mayStartSession = (
   Option.isSome(source) &&
   (source.value.startsSession ?? source.value.workId === null);
 
-function fire(ctx: Context, id: string, now: number) {
+/** Ask the host, outside the transaction, before the prompt is sent again. */
+function prepareFire(ctx: Context, id: string, now: number) {
+  return Effect.gen(function* () {
+    const found = ctx.state.read(({ schedules, sources }) => ({
+      schedule: schedules.get(id),
+      source: sources.get(id),
+    }));
+    let held: string | null = null;
+    if (
+      Option.isSome(found.schedule) &&
+      found.schedule.value.state === "active"
+    ) {
+      const continued = continuedWork(found.schedule.value, found.source);
+      if (continued !== undefined)
+        held = yield* ctx.repeatHeld({
+          sessionId: found.schedule.value.sessionId,
+          continuesWorkIds: continued,
+        });
+    }
+    return fire(ctx, id, now, held);
+  });
+}
+
+function fire(ctx: Context, id: string, now: number, held: string | null) {
   return Effect.gen(function* () {
     const found = yield* ctx.state.schedules.get(id);
     if (Option.isNone(found) || found.value.state !== "active") return;
     const schedule = found.value;
+    // Stop repeating and say why. A person resumes it.
+    if (held !== null) {
+      yield* ctx.timers.cancel(schedule.id);
+      yield* ctx.state.schedules.put({
+        ...schedule,
+        state: "paused",
+        lastError: held,
+      });
+      return;
+    }
     // An occurrence still waiting or running stands for this one too, so a
     // slow schedule never collects a queue of paid runs.
     if (
@@ -301,14 +374,7 @@ function fire(ctx: Context, id: string, now: number) {
       return;
     }
     const source = yield* ctx.state.sources.get(schedule.id);
-    const priorWorkId =
-      schedule.lastCommandId ?? Option.getOrNull(source)?.workId;
-    const continued =
-      Option.isNone(source) && priorWorkId == null
-        ? [null]
-        : priorWorkId == null
-          ? undefined
-          : [priorWorkId];
+    const continued = continuedWork(schedule, source);
     let command: SendInputV0 = {
       sessionId: schedule.sessionId,
       // A conversation that is gone was deleted by a person and stays gone.
@@ -352,6 +418,12 @@ function fire(ctx: Context, id: string, now: number) {
       { ...schedule, lastCommandId: admitted.success.commandId },
       now,
     );
+    if (Option.isSome(source) && source.value.resumed === true)
+      yield* ctx.state.sources.put({
+        ...source.value,
+        workId: admitted.success.commandId,
+        resumed: false,
+      });
     yield* ctx.state.schedules.put(next);
     if (next.state === "active")
       yield* ctx.timers.set(schedule.id, next.nextDueAt);
@@ -573,12 +645,29 @@ export const almanacExtension: RosteredExtensionV0 = defineExtension({
     prompt: () => Effect.succeed([{ name: "schedule", text: config.idle }]),
     tools: (ctx, { sessionId, workId }) =>
       Effect.succeed(Option.some(scheduleModule(ctx, sessionId, workId))),
-    hooks: { onTimer: (ctx, timer) => fire(ctx, timer.key, timer.firedAt) },
+    hooks: {
+      onTimer: {
+        prepare: (ctx, timer) => prepareFire(ctx, timer.key, timer.firedAt),
+      },
+    },
     commands: {
       specs: almanacContract.commands,
       handlers: (ctx) => ({
         createOneShot: ({ input }) => createOneShot(ctx, input),
         createRecurring: ({ input }) => createRecurring(ctx, input),
+        causes: () =>
+          countAutomationCauses(ctx.state.schedules, {
+            key: (schedule) => schedule.id,
+            cause: (schedule) =>
+              ctx.state.sources.get(schedule.id).pipe(
+                Effect.flatMap((source) =>
+                  ctx.workCause({
+                    sessionId: schedule.sessionId,
+                    workIds: continuedWork(schedule, source) ?? [],
+                  }),
+                ),
+              ),
+          }),
         read: ({ input }) =>
           ctx.state.schedules
             .get(input.scheduleId)

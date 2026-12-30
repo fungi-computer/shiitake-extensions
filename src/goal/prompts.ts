@@ -32,7 +32,7 @@ const pausedSummary = {
 const activeSummary = "Fungi keeps working until it is done or you pause it.";
 
 /** The `/goal` menu for a live or paused goal. */
-export function goalMenuPrompt(goal: Goal, now: number) {
+export function goalMenuPrompt(goal: Goal, now: number, offerContinue = false) {
   const active = goal.state === "active";
   const lead = active ? "Working on: " : "Goal paused: ";
   const name = headline(goal.objective, titleLimit - lead.length);
@@ -67,6 +67,9 @@ export function goalMenuPrompt(goal: Goal, now: number) {
       active
         ? { value: "pause", label: "Pause goal" }
         : { value: "resume", label: "Resume goal" },
+      ...(active && offerContinue
+        ? [{ value: "resume", label: "Continue goal" }]
+        : []),
       { value: "replace", label: "Replace goal…" },
       { value: "clear-ask", label: "Clear goal…", destructive: true },
     ],

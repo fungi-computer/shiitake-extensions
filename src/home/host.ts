@@ -1,4 +1,5 @@
 import { answerWithin, NoAnswerError } from "@fungi.computer/cairn/deadline";
+export { withoutFirstConversation } from "./first-conversation.js";
 import { Knapsack, type FilesPort } from "@fungi.computer/knapsack";
 import {
   defineCollection,
@@ -23,6 +24,16 @@ import { homeFilesRouting } from "./routing.js";
 const instructionsLimitMs = 60_000;
 /** A read that never ends is given up on, and the next run asks again. */
 const sharedReadMs = 5 * 60_000;
+
+function homeStatus(
+  selected: HomeComputer | undefined,
+  attachmentId: string | null | undefined,
+): string {
+  if (selected !== undefined) return `Home: ${selected.name}.`;
+  if (attachmentId == null)
+    return "No Home selected. Ask a person to choose /home <name>.";
+  return "Home's default Computer is detached. Ask a person to choose /home <name>; there is no fallback.";
+}
 
 /** Already-scoped authority supplied by the host, never constructed by Home. */
 export type HomeComputer = Readonly<{
@@ -67,30 +78,43 @@ export function homeExtension(options: {
   computers: {
     /** Read the table inside the synchronous Home choice transaction. */
     read: (context: Readonly<{ sessionId: string }>) => readonly HomeComputer[];
+    /** True for work of someone outside the Team: no setup section reaches them. */
+    outsider: (run: RunIdentityV0) => boolean;
+    /**
+     * Whether this Session may use Home's files. A refused one still loads the
+     * AGENTS.md only, and is told nothing about Home or its Computers.
+     */
+    offersFiles?: (context: Readonly<{ sessionId: string }>) => boolean;
     /** Optional host preparation before run-scoped Files capture. */
     prepare?: (context: Readonly<{ sessionId: string }>) => Promise<void>;
     /**
      * Host work on the chosen Home just before its instruction files load.
      * It must not throw: a failure here never stops the run.
      */
-    chosen?: (
-      home: HomeComputer,
-      context: Readonly<{ sessionId: string }>,
-    ) => Promise<void>;
+    chosen?: (home: HomeComputer, context: RunIdentityV0) => Promise<void>;
   };
 }): RosteredExtensionV0 {
   // Core retains one RunIdentity for Files and every prompt request. Weak keys
   // release the captured prose with the run, including failure and cancellation.
   const prompts = new WeakMap<RunIdentityV0, string>();
   const instructions = new WeakMap<RunIdentityV0, readonly string[]>();
+  const withoutFiles = new WeakSet<RunIdentityV0>();
+  const homes = new WeakMap<RunIdentityV0, HomeComputer>();
   // The read under way for each Home. A call into the Computer does not stop on
   // a signal, so a later run joins it instead of queueing another behind it.
   const reading = new Map<
     string,
     Readonly<{ since: number; text: Promise<readonly string[] | null> }>
   >();
-  const readHome = (selected: HomeComputer, run: RunIdentityV0) => {
-    const current = reading.get(selected.attachmentId);
+  const readHome = (
+    selected: HomeComputer,
+    run: RunIdentityV0,
+    agentsOnly: boolean,
+  ) => {
+    // Never join an owner's broader instruction read from a restricted run.
+    const outsider = options.computers.outsider(run);
+    const key = `${selected.attachmentId}:${agentsOnly ? "agents" : "all"}:${outsider ? "outside" : "own"}`;
+    const current = reading.get(key);
     if (current !== undefined && Date.now() - current.since < sharedReadMs)
       return current.text;
     const text = (async () => {
@@ -99,13 +123,14 @@ export function homeExtension(options: {
         port: selected.port,
         executionId: `home-instructions/${run.workId}`,
         signal: AbortSignal.timeout(instructionsLimitMs),
+        agentsOnly,
+        outsider,
       });
     })();
     const started = { since: Date.now(), text };
-    reading.set(selected.attachmentId, started);
+    reading.set(key, started);
     const forget = () => {
-      if (reading.get(selected.attachmentId) === started)
-        reading.delete(selected.attachmentId);
+      if (reading.get(key) === started) reading.delete(key);
     };
     void text.then(forget, forget);
     return text;
@@ -152,21 +177,22 @@ export function homeExtension(options: {
         const selected = computers.find(
           (computer) => computer.attachmentId === choice?.attachmentId,
         );
-        const status =
-          selected !== undefined
-            ? `Home: ${selected.name}.`
-            : choice?.attachmentId == null
-              ? "No Home selected. Ask a person to choose /home <name>."
-              : "Home's default Computer is detached. Ask a person to choose /home <name>; there is no fallback.";
+        const status = homeStatus(selected, choice?.attachmentId);
         const mounts = computers
           .map((computer) => `computer://${encodeURIComponent(computer.name)}/`)
           .join(", ");
-        const prompt = `${ctx.config.guide}\n${status}\nCaptured mounts: ${mounts || "none"}.`;
-        prompts.set(run, prompt.slice(0, ctx.config.promptLimit));
+        const offered = options.computers.offersFiles?.(run) ?? true;
+        if (offered) {
+          const prompt = `${ctx.config.guide}\n${status}\nCaptured mounts: ${mounts || "none"}.`;
+          prompts.set(run, prompt.slice(0, ctx.config.promptLimit));
+        } else withoutFiles.add(run);
         if (selected === undefined) return null;
-        const tools = Knapsack.files({
-          port: homeFilesRouting(computers, selected.port),
-        }).tools;
+        homes.set(run, selected);
+        const tools = offered
+          ? Knapsack.files({
+              port: homeFilesRouting(computers, selected.port),
+            }).tools
+          : null;
         // Home's files are read once for this run, after the state transaction.
         // One limit covers the host's work and the read: a Computer that does
         // not answer must not hold the run for ever.
@@ -176,7 +202,7 @@ export function homeExtension(options: {
             ms: instructionsLimitMs,
             note: "Its AGENTS.md was not read for this run.",
           },
-          () => readHome(selected, run),
+          () => readHome(selected, run, !offered),
         ).then(
           (text) => {
             if (text !== null) instructions.set(run, text);
@@ -184,26 +210,46 @@ export function homeExtension(options: {
           },
           (cause: unknown) => {
             if (!(cause instanceof NoAnswerError)) throw cause;
-            prompts.set(
-              run,
-              `${prompts.get(run) ?? ""}\n${cause.message}`.slice(
-                0,
-                ctx.config.promptLimit,
-              ),
-            );
+            if (offered)
+              prompts.set(
+                run,
+                `${prompts.get(run) ?? ""}\n${cause.message}`.slice(
+                  0,
+                  ctx.config.promptLimit,
+                ),
+              );
             return tools;
           },
         );
       },
-      prompt: (_ctx, run) => {
+      prompt: async (_ctx, run) => {
+        // A lowered live choice also narrows the next model request, not just
+        // the next Files call. Never reuse broader captured instructions.
+        if (
+          !withoutFiles.has(run) &&
+          options.computers.offersFiles?.(run) === false
+        ) {
+          withoutFiles.add(run);
+          instructions.delete(run);
+          const home = homes.get(run);
+          if (home !== undefined) {
+            const text = await answerWithin(
+              { service: "The Home Computer", ms: instructionsLimitMs },
+              () => readHome(home, run, true),
+            ).catch((cause: unknown) => {
+              if (!(cause instanceof NoAnswerError)) throw cause;
+              return null;
+            });
+            if (text !== null) instructions.set(run, text);
+          }
+        }
         const pieces = instructions.get(run) ?? [];
+        const home = withoutFiles.has(run)
+          ? undefined
+          : (prompts.get(run) ??
+            "Home file tools were not captured. Ask the person to check Home's Files grant.");
         return [
-          {
-            name: "home",
-            text:
-              prompts.get(run) ??
-              "Home file tools were not captured. Ask the person to check Home's Files grant.",
-          },
+          ...(home === undefined ? [] : [{ name: "home", text: home }]),
           ...pieces.map((text, index) => ({
             name: instructionSectionName(index),
             text,

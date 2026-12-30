@@ -1,6 +1,7 @@
 import { ExtensionId } from "@fungi.computer/session-wire/extension-contract";
 import * as Schema from "effect/Schema";
 
+import { AutomationCauses } from "../internal/automation-causes.js";
 import { CatalogStep } from "../internal/catalog.js";
 import { Prompt, SessionId } from "../internal/schedule-fields.js";
 import { LoopCron, Loop, LoopListInput } from "./schema.js";
@@ -77,6 +78,15 @@ export const loopContract = {
   id: ExtensionId.make("botanical-session-loop"),
   /** Loop operations admitted by their Agent or Session owner. */
   commands: {
+    /** Count this Agent's live Loops by the cause of the work each continues. */
+    causes: {
+      /** The Agent owns every Session's Loops. */
+      scope: "agent",
+      /** No arguments. */
+      input: Schema.Struct({}),
+      /** Counts only. */
+      output: AutomationCauses,
+    },
     /** Read an Agent's bounded Loop page, including each destination Session. */
     list: {
       /** The Agent owns the collection of its Sessions' Loops. */

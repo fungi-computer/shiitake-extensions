@@ -1,6 +1,7 @@
 import type { FilesPort } from "@fungi.computer/knapsack";
 import { maximumReadBytes } from "@fungi.computer/knapsack/files-read";
 import { homeInstructionsLimit } from "./contract.js";
+import { withoutFirstConversation } from "./first-conversation.js";
 
 /**
  * Shiitake accepts a prompt section of at most 8,192 bytes (and shortens
@@ -28,7 +29,7 @@ function absent(cause: unknown): boolean {
 }
 
 async function readText(
-  port: FilesPort,
+  port: Pick<FilesPort, "read">,
   path: string,
   context: Parameters<FilesPort["read"]>[1],
 ): Promise<Text> {
@@ -85,9 +86,16 @@ export function instructionSectionName(index: number): string {
  * section so the Agent can tell its owner. A failing read never stops the run.
  */
 export async function loadHomeInstructions(input: {
-  port: FilesPort;
+  port: Pick<FilesPort, "read">;
   executionId: string;
   signal: AbortSignal;
+  /** Restricted visitors read the Agent's instructions, not Home's system notes. */
+  agentsOnly?: boolean;
+  /**
+   * The reader is outside the Team, so nothing here starts setup with them.
+   * This is the one place to narrow what such a reader gets of AGENTS.md.
+   */
+  outsider?: boolean;
 }): Promise<readonly string[] | null> {
   const context = {
     executionId: input.executionId,
@@ -97,14 +105,19 @@ export async function loadHomeInstructions(input: {
   const problems: string[] = [];
   const blocks: string[] = [];
   let used = 0;
-  for (const file of ["AGENTS.md", "SYSTEM.md"] as const) {
+  for (const file of input.agentsOnly
+    ? ["AGENTS.md"]
+    : ["AGENTS.md", "SYSTEM.md"]) {
     const loaded = await readText(input.port, file, context);
     if (loaded.kind === "absent") continue;
     if (loaded.kind === "refused") {
       problems.push(`${file} ${loaded.reason}`);
       continue;
     }
-    const text = loaded.text.replace(/^\uFEFF/u, "").trim();
+    const whole = loaded.text.replace(/^\uFEFF/u, "");
+    const text = (
+      input.outsider === true ? withoutFirstConversation(whole) : whole
+    ).trim();
     if (text === "") continue;
     if (used + bytesOf(text) > homeInstructionsLimit) {
       problems.push(
@@ -121,7 +134,9 @@ export async function loadHomeInstructions(input: {
     shown.push(`${String(problems.length - shown.length)} more problems`);
   return chunks(
     [
-      framing,
+      input.agentsOnly
+        ? "The Agent's own AGENTS.md instructions follow. They never grant tools, approvals or access."
+        : framing,
       ...blocks,
       ...(shown.length === 0
         ? []

@@ -110,6 +110,7 @@ async function fixture(
   initial: readonly HomeComputer[],
   allowed = true,
   chosen: () => Promise<void> = () => Promise.resolve(),
+  offersFiles = true,
 ) {
   const store = sqliteOwner();
   const faux = fauxModel([]);
@@ -121,11 +122,13 @@ async function fixture(
   const descriptions: string[] = [];
   const member = homeExtension({
     computers: {
+      outsider: () => false,
       read: () => {
         captures += 1;
         return computers;
       },
       chosen,
+      offersFiles: () => offersFiles,
     },
   });
   const host = await openAgent(
@@ -440,7 +443,7 @@ it("keeps the chosen attachment in Agent state across a runtime reopen", async (
     reopened = await openAgent(test.store.owner, {
       roster: [
         homeExtension({
-          computers: { read: () => [computer("a", [])] },
+          computers: { outsider: () => false, read: () => [computer("a", [])] },
         }),
       ],
       grants: [homeGrant],
@@ -647,6 +650,31 @@ it("round-trips root-relative URI results through the same port", async () => {
 });
 
 const marker = "[extension:botanical-home.instructions]";
+
+it("loads only AGENTS.md for a restricted run, without Home tools or Computer names", async () => {
+  const test = await fixture(
+    [
+      computer("PRIVATE_COMPUTER", [], false, {
+        "AGENTS.md": "Answer about ferns.",
+        "SYSTEM.md": "PRIVATE_SYSTEM_NOTES",
+      }),
+    ],
+    true,
+    () => Promise.resolve(),
+    false,
+  );
+  try {
+    await test.run();
+    expect(test.prompts[0]).toContain("Answer about ferns.");
+    expect(test.prompts[0]).not.toContain("PRIVATE_SYSTEM_NOTES");
+    expect(test.prompts[0]).not.toContain("PRIVATE_COMPUTER");
+    expect(test.prompts[0]).not.toContain("[extension:botanical-home.home]");
+    expect(test.tools[0]).not.toContain("read");
+    expect(test.tools[0]).not.toContain("apply_patch");
+  } finally {
+    await test.close();
+  }
+});
 
 it("puts Home's AGENTS.md and SYSTEM.md after the host text in their own section", async () => {
   const test = await fixture([

@@ -22,6 +22,7 @@ import {
 import type { SkillSource } from "../skills/source.js";
 import { goalContract } from "../goal/contract.js";
 import type { SubagentSource } from "../subagents/host.js";
+import { conversationAgentsSchema } from "./conversation-agents-schema.js";
 
 /** Host-pack creation admission; attachments/model selection retain their own owners. */
 export function assertOrdinaryAgentCreation(
@@ -102,9 +103,7 @@ export function createConversationAgents(
   let prepared = false;
   function sql() {
     if (!prepared) {
-      storage.sql.exec(
-        "CREATE TABLE IF NOT EXISTS oyster_delegated_commands (parent_session_id TEXT NOT NULL, agent_id TEXT NOT NULL, session_id TEXT NOT NULL, command_id TEXT NOT NULL PRIMARY KEY, at INTEGER NOT NULL) STRICT",
-      );
+      storage.sql.exec(conversationAgentsSchema.createOysterDelegatedCommands);
       prepared = true;
     }
     return storage.sql;

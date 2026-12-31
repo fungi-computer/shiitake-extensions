@@ -133,11 +133,10 @@ function causeOf(cause: unknown): string {
 
 /** Read the index once. Every failure becomes a notice, never a failed run. */
 async function load(
-  port: FilesPort,
+  read: FilesPort["read"] | undefined,
   executionId: string,
   stop: AbortSignal,
 ): Promise<string> {
-  const read = port.readUnlinked;
   if (read === undefined)
     return "The saved notes were not loaded: this Computer cannot read them without following links.";
   try {
@@ -180,7 +179,7 @@ async function load(
   }
 }
 
-/** Local memory's roster entry and the capture connected to Home. */
+/** Memory's roster entry and the capture connected to Home. */
 export type LocalMemory = Readonly<{
   /** Roster this with memoryGrant only where memory is enabled. */
   extension: RosteredExtensionV0;
@@ -191,8 +190,15 @@ export type LocalMemory = Readonly<{
   ) => Promise<void>;
 }>;
 
-/** Local notes, admitted explicitly by the terminal host, never by the shared roster. */
-export function memoryExtension(): LocalMemory {
+/**
+ * Agent notes, admitted by each host, never by the shared roster.
+ * Local defaults to its checked reader. Hosted compositions supply the ordinary
+ * Files reader already admitted on the chosen Home, as for their other files.
+ */
+export function memoryExtension(
+  readIndex: (port: FilesPort) => FilesPort["read"] | undefined = (port) =>
+    port.readUnlinked,
+): LocalMemory {
   const ports = new WeakMap<RunIdentityV0, FilesPort>();
   const reads = new WeakMap<RunIdentityV0, Promise<string>>();
   const settings = new WeakMap<RunIdentityV0, boolean>();
@@ -234,7 +240,7 @@ export function memoryExtension(): LocalMemory {
           let reading = reads.get(run);
           if (reading === undefined) {
             reading = load(
-              port,
+              readIndex(port),
               `memory/${run.workId}`,
               AbortSignal.timeout(readLimitMs),
             );

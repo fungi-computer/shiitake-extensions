@@ -84,9 +84,9 @@ export function homeExtension(options: {
      * Whether this Session may use Home's files. A refused one still loads the
      * AGENTS.md only, and is told nothing about Home or its Computers.
      */
-    offersFiles?: (context: Readonly<{ sessionId: string }>) => boolean;
+    offersFiles?: (context: RunIdentityV0) => boolean;
     /** Optional host preparation before run-scoped Files capture. */
-    prepare?: (context: Readonly<{ sessionId: string }>) => Promise<void>;
+    prepare?: (context: RunIdentityV0) => Promise<void>;
     /**
      * Capture every run's chosen Home before loading or sharing instructions.
      * It must not throw: a failure here never stops the run.

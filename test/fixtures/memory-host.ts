@@ -13,6 +13,7 @@ import {
 } from "../../src/home/host.js";
 import { memoryContract } from "../../src/memory/contract.js";
 import { memoryExtension, memoryGrant } from "../../src/memory/host.js";
+import type { ExtensionRosterV0 } from "@fungi.computer/shiitake/extensions";
 import { openAgent, run, sqliteOwner } from "./host.js";
 
 const marker = "[extension:botanical-memory.memory]";
@@ -21,6 +22,10 @@ const marker = "[extension:botanical-memory.memory]";
 export async function memoryFixture(
   computers: readonly HomeComputer[],
   databasePath?: string,
+  options: {
+    readIndex?: Parameters<typeof memoryExtension>[0];
+    promptForRun?: ExtensionRosterV0["promptForRun"];
+  } = {},
 ) {
   const store = sqliteOwner(databasePath);
   const faux = fauxModel([]);
@@ -28,7 +33,7 @@ export async function memoryFixture(
   const tools: string[][] = [];
   const logs: string[] = [];
   let sequence = 0;
-  const memory = memoryExtension();
+  const memory = memoryExtension(options.readIndex);
   const host = await openAgent(
     store.owner,
     {
@@ -43,6 +48,7 @@ export async function memoryFixture(
         memory.extension,
       ],
       grants: [homeGrant, memoryGrant],
+      promptForRun: (id, run) => options.promptForRun?.(id, run) ?? true,
     },
     {
       model: {

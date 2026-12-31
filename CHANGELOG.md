@@ -1,5 +1,20 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.23.0
+
+### Minor Changes
+
+- Changes since 0.22.0:
+
+  - feat(memory): checkpoint unfinished hosted Home notes admission
+  - fix(guest-room): scope outsider tools to accepted conversation work
+
+### Patch Changes
+
+- @fungi.computer/knapsack@0.7.1
+  - @fungi.computer/session-wire@0.3.6
+  - @fungi.computer/shiitake@0.36.3
+
 ## 0.22.0
 
 ### Minor Changes

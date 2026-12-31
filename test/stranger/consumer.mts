@@ -62,3 +62,7 @@ export { selectHome };
 import * as memory from "@fungi.computer/shiitake-extensions/memory";
 import * as memoryHost from "@fungi.computer/shiitake-extensions/memory/host";
 export { memory, memoryHost };
+
+export const hostedMemory = memoryHost.memoryExtension(
+  (port) => (input, context) => port.read(input, context),
+);

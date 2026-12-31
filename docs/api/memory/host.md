@@ -19,7 +19,7 @@ type LocalMemory = Readonly<{
 }>;
 ```
 
-Local memory's roster entry and the capture connected to Home.
+Memory's roster entry and the capture connected to Home.
 
 ## Variables
 
@@ -36,11 +36,18 @@ Hosts admit memory explicitly; it reads through the port Home hands it.
 ### memoryExtension()
 
 ```ts
-function memoryExtension(): LocalMemory;
+function memoryExtension(readIndex?): LocalMemory;
 ```
 
-Local notes, admitted explicitly by the terminal host, never by the shared
-roster.
+Agent notes, admitted by each host, never by the shared roster. Local defaults
+to its checked reader. Hosted compositions supply the ordinary Files reader
+already admitted on the chosen Home, as for their other files.
+
+#### Parameters
+
+| Parameter   | Type                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `readIndex` | (`port`) => \| ((`input`, `context`) => `Promise`\< \| \{ `path`: `string`; `content`: `string`; `offset`: `number`; `nextOffset`: `number` \| `null`; `truncated`: `boolean`; `file?`: \{ `computerId`: `string`; `path`: `string`; \}; `note?`: `"last saved copy; the Computer could not be asked"`; \} \| \{ `path`: `string`; `image`: \{ `mimeType`: `"image/jpeg"` \| `"image/png"` \| `"image/gif"` \| `"image/webp"`; `data`: `string`; `bytes`: `number`; `shrunk?`: `string`; \}; `file?`: \{ `computerId`: `string`; `path`: `string`; \}; `note?`: `"last saved copy; the Computer could not be asked"`; \}\>) \| `undefined` |
 
 #### Returns
 

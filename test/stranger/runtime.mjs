@@ -71,3 +71,7 @@ assert.equal(memoryContract.commands.memory.scope, "session");
 assert.deepEqual(memoryGrant.capabilities, ["state", "prompt", "commands"]);
 const localMemory = memoryExtension();
 assert.equal(localMemory.extension.manifest.id, "botanical-memory");
+const hostedMemory = memoryExtension(
+  (port) => (input, context) => port.read(input, context),
+);
+assert.equal(hostedMemory.extension.manifest.id, "botanical-memory");

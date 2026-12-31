@@ -28,20 +28,25 @@ it("does not enable memory through the shared hosted roster", () => {
 function home(
   name: string,
   notes: () => string | Error | Promise<never> | undefined,
+  reader: "checked" | "ordinary" = "checked",
 ): HomeComputer & { reads: () => number } {
   let reads = 0;
   const unused = () => Promise.reject(new Error("Not used"));
+  const read: FilesPort["read"] = async ({ path }) => {
+    expect(path).toBe(index);
+    reads += 1;
+    const found = notes();
+    if (found instanceof Error) throw found;
+    const content = await found;
+    if (content === undefined) throw absent();
+    return { path, content, offset: 0, nextOffset: null, truncated: false };
+  };
   const port: FilesPort = {
-    read: () => Promise.reject(absent()),
-    readUnlinked: async ({ path }) => {
-      expect(path).toBe(index);
-      reads += 1;
-      const found = notes();
-      if (found instanceof Error) throw found;
-      const content = await found;
-      if (content === undefined) throw absent();
-      return { path, content, offset: 0, nextOffset: null, truncated: false };
-    },
+    read: (input, context) =>
+      reader === "ordinary" && input.path === index
+        ? read(input, context)
+        : Promise.reject(absent()),
+    ...(reader === "checked" && { readUnlinked: read }),
     list: unused,
     glob: unused,
     grep: unused,
@@ -56,6 +61,43 @@ const twoRequests = () => [
   }),
   fauxAssistantMessage("done"),
 ];
+
+it("uses the hosted Home's admitted ordinary reader for the same bounded index", async () => {
+  const a = home(
+    "hosted",
+    () => "- Hosted checkpoint is fern-green\n",
+    "ordinary",
+  );
+  const test = await fixture([a], undefined, {
+    readIndex: (port) => port.read,
+  });
+  try {
+    await test.run(twoRequests());
+    expect(test.prompts).toHaveLength(2);
+    for (const prompt of test.prompts)
+      expect(prompt).toContain("> - Hosted checkpoint is fern-green");
+    expect(a.reads()).toBe(1);
+    expect(test.section()).not.toContain("without following links");
+  } finally {
+    await test.close();
+  }
+});
+
+it("does not read notes when the host withholds their prompt, even with captured Home", async () => {
+  const a = home("hosted", () => "- Owner checkpoint\n", "ordinary");
+  const test = await fixture([a], undefined, {
+    readIndex: (port) => port.read,
+    promptForRun: (id) => id !== "botanical-memory",
+  });
+  try {
+    await test.run();
+    expect(test.section()).toBeNull();
+    expect(a.reads()).toBe(0);
+    expect(test.prompts.join("")).not.toContain("Owner checkpoint");
+  } finally {
+    await test.close();
+  }
+});
 
 it("loads once per run and uses the same saved index for every model request", async () => {
   const a = home("a", () => "- Launch colour is teal (colour.md)\n");
@@ -250,32 +292,39 @@ it("is on by default and only a person can switch it, without removing files", a
   }
 });
 
-it("persists the person's off choice across a real SQLite reopen", async () => {
-  const root = await mkdtemp(join(tmpdir(), "fungi-memory-setting-"));
-  const path = join(root, "agent.sqlite");
-  const a = home("a", () => "- kept\n");
-  try {
-    const first = await fixture([a], path);
+it.each(["checked", "ordinary"] as const)(
+  "persists off across a real SQLite reopen with the %s reader",
+  async (reader) => {
+    const root = await mkdtemp(join(tmpdir(), "fungi-memory-setting-"));
+    const path = join(root, "agent.sqlite");
+    const a = home("a", () => "- kept\n", reader);
+    const options =
+      reader === "ordinary"
+        ? { readIndex: (port: FilesPort) => port.read }
+        : {};
     try {
-      await first.command("off");
+      const first = await fixture([a], path, options);
+      try {
+        await first.command("off");
+      } finally {
+        await first.close();
+      }
+      const next = await fixture([a], path, options);
+      try {
+        await next.run();
+        expect(next.section()).toBeNull();
+        expect(a.reads()).toBe(0);
+        await next.command("on");
+        await next.run();
+        expect(next.section()).toContain("> - kept");
+      } finally {
+        await next.close();
+      }
     } finally {
-      await first.close();
+      await rm(root, { recursive: true, force: true });
     }
-    const next = await fixture([a], path);
-    try {
-      await next.run();
-      expect(next.section()).toBeNull();
-      expect(a.reads()).toBe(0);
-      await next.command("on");
-      await next.run();
-      expect(next.section()).toContain("> - kept");
-    } finally {
-      await next.close();
-    }
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
+  },
+);
 
 it("follows Home on the next run and never guesses when no Home is selected", async () => {
   const test = await fixture([

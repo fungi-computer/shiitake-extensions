@@ -22,6 +22,8 @@
 | [loop/client](loop/client.md)                               | -           |
 | [loop/contract](loop/contract.md)                           | -           |
 | [loop/host](loop/host.md)                                   | -           |
+| [memory/contract](memory/contract.md)                       | -           |
+| [memory/host](memory/host.md)                               | -           |
 | [plan/client](plan/client.md)                               | -           |
 | [plan/contract](plan/contract.md)                           | -           |
 | [plan/host](plan/host.md)                                   | -           |

@@ -1,6 +1,6 @@
 {
   "name": "@fungi.computer/shiitake-extensions",
-  "version": "0.21.1",
+  "version": "0.22.0",
   "author": "Levi <levi@technomancy.dev>",
   "private": false,
   "description": "Botanical's product Shiitake extensions: goal, loop and Almanac on the generic extension surface",
@@ -98,6 +98,14 @@
       "types": "./dist/home/host.d.ts",
       "import": "./dist/home/host.js"
     },
+    "./memory": {
+      "types": "./dist/memory/contract.d.ts",
+      "import": "./dist/memory/contract.js"
+    },
+    "./memory/host": {
+      "types": "./dist/memory/host.d.ts",
+      "import": "./dist/memory/host.js"
+    },
     "./goal/client": {
       "types": "./dist/goal/client.d.ts",
       "import": "./dist/goal/client.js"
@@ -138,9 +146,9 @@
   "dependencies": {
     "@fungi.computer/almanac": "0.2.5",
     "@fungi.computer/cairn": "0.1.3",
-    "@fungi.computer/knapsack": "0.6.32",
+    "@fungi.computer/knapsack": "0.7.0",
     "@fungi.computer/mycelium": "0.6.53",
-    "@fungi.computer/shiitake": "0.36.1",
+    "@fungi.computer/shiitake": "0.36.2",
     "@fungi.computer/watchdog": "0.5.2",
     "@fungi.computer/whistle": "0.8.0",
     "effect": "4.0.2",

@@ -4,6 +4,10 @@ Shiitake extensions are the built-in abilities of Fungi's agents: asking you
 questions, working toward goals across turns, repeating loops, plans, schedules,
 skills, a home Computer and a list of helper agents.
 
+The terminal host also admits local memory explicitly: ordinary notes in
+`.fungi/memory/` on Home, on by default with a person-only `/memory on|off`
+control. The shared roster does not enable it for Hub, Oyster or channels.
+
 ```mermaid
 flowchart LR
   Host[Shiitake host] -->|one roster| Extensions[Shiitake extensions]

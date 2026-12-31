@@ -1,5 +1,19 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.22.0
+
+### Minor Changes
+
+- Changes since 0.21.1:
+
+  - feat(spore): load ordinary Agent notes from local Home
+
+### Patch Changes
+
+- Updated dependencies
+  - @fungi.computer/knapsack@0.7.0
+  - @fungi.computer/shiitake@0.36.2
+
 ## 0.21.1
 
 ### Patch Changes

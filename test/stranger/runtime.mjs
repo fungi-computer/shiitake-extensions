@@ -56,3 +56,18 @@ assert.deepEqual(selections, [
     input: { name: "studio" },
   },
 ]);
+
+const { memoryContract } =
+  await import("@fungi.computer/shiitake-extensions/memory");
+const { memoryExtension, memoryGrant } =
+  await import("@fungi.computer/shiitake-extensions/memory/host");
+assert.deepEqual(
+  Schema.decodeUnknownSync(memoryContract.commands.memory.input)({
+    setting: "off",
+  }),
+  { setting: "off" },
+);
+assert.equal(memoryContract.commands.memory.scope, "session");
+assert.deepEqual(memoryGrant.capabilities, ["state", "prompt", "commands"]);
+const localMemory = memoryExtension();
+assert.equal(localMemory.extension.manifest.id, "botanical-memory");

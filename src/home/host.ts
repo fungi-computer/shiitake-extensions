@@ -88,7 +88,7 @@ export function homeExtension(options: {
     /** Optional host preparation before run-scoped Files capture. */
     prepare?: (context: Readonly<{ sessionId: string }>) => Promise<void>;
     /**
-     * Host work on the chosen Home just before its instruction files load.
+     * Capture every run's chosen Home before loading or sharing instructions.
      * It must not throw: a failure here never stops the run.
      */
     chosen?: (home: HomeComputer, context: RunIdentityV0) => Promise<void>;
@@ -106,27 +106,26 @@ export function homeExtension(options: {
     string,
     Readonly<{ since: number; text: Promise<readonly string[] | null> }>
   >();
-  const readHome = (
+  const readHome = async (
     selected: HomeComputer,
     run: RunIdentityV0,
     agentsOnly: boolean,
   ) => {
+    // Capture this run even when it shares an earlier instruction read.
+    await options.computers.chosen?.(selected, run);
     // Never join an owner's broader instruction read from a restricted run.
     const outsider = options.computers.outsider(run);
     const key = `${selected.attachmentId}:${agentsOnly ? "agents" : "all"}:${outsider ? "outside" : "own"}`;
     const current = reading.get(key);
     if (current !== undefined && Date.now() - current.since < sharedReadMs)
       return current.text;
-    const text = (async () => {
-      await options.computers.chosen?.(selected, run);
-      return loadHomeInstructions({
-        port: selected.port,
-        executionId: `home-instructions/${run.workId}`,
-        signal: AbortSignal.timeout(instructionsLimitMs),
-        agentsOnly,
-        outsider,
-      });
-    })();
+    const text = loadHomeInstructions({
+      port: selected.port,
+      executionId: `home-instructions/${run.workId}`,
+      signal: AbortSignal.timeout(instructionsLimitMs),
+      agentsOnly,
+      outsider,
+    });
     const started = { since: Date.now(), text };
     reading.set(key, started);
     const forget = () => {

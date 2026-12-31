@@ -24,6 +24,8 @@
     "src/home/contract.ts",
     "src/home/client.ts",
     "src/home/host.ts",
+    "src/memory/contract.ts",
+    "src/memory/host.ts",
     "src/goal/client.ts",
     "src/loop/client.ts",
     "src/plan/client.ts",

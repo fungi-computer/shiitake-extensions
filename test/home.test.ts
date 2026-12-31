@@ -18,6 +18,7 @@ import {
 } from "../src/home/host.js";
 import { homeFilesRouting } from "../src/home/routing.js";
 import { openAgent, sqliteOwner } from "./fixtures/host.js";
+import type { RunIdentityV0 } from "@fungi.computer/shiitake/extensions";
 
 const instructionPath = (path: string) => /^(AGENTS|SYSTEM)\.md$/u.test(path);
 
@@ -109,7 +110,8 @@ function computer(
 async function fixture(
   initial: readonly HomeComputer[],
   allowed = true,
-  chosen: () => Promise<void> = () => Promise.resolve(),
+  chosen: (home: HomeComputer, run: RunIdentityV0) => Promise<void> = () =>
+    Promise.resolve(),
   offersFiles = true,
 ) {
   const store = sqliteOwner();
@@ -791,9 +793,13 @@ it("names an unreadable file in the section and still runs the Agent", async () 
   }
 });
 
-it("waits one limit for a silent Computer and does not ask it again behind itself", async () => {
+it("captures each run's chosen Home while sharing a pending instruction read", async () => {
   let asked = 0;
-  let prepared = 0;
+  const captured: RunIdentityV0[] = [];
+  let rejectPending: (cause: Error) => void = () => undefined;
+  const pending = new Promise<never>((_resolve, reject) => {
+    rejectPending = reject;
+  });
   const silent = computer("a", []);
   const test = await fixture(
     [
@@ -805,14 +811,15 @@ it("waits one limit for a silent Computer and does not ask it again behind itsel
             if (!instructionPath(input.path))
               return silent.port.read(input, context);
             asked += 1;
-            return new Promise<never>(() => undefined);
+            return pending;
           },
         },
       },
     ],
     true,
-    () => {
-      prepared += 1;
+    (home, run) => {
+      expect(home.attachmentId).toBe("att_a");
+      captured.push(run);
       return Promise.resolve();
     },
   );
@@ -834,9 +841,11 @@ it("waits one limit for a silent Computer and does not ask it again behind itsel
       expect(test.prompts).toHaveLength(requests);
       expect(test.prompts.at(-1)).toContain("AGENTS.md was not read");
     }
-    expect(prepared).toBe(1);
+    expect(captured).toHaveLength(2);
+    expect(captured[0]?.workId).not.toBe(captured[1]?.workId);
     expect(asked).toBe(1);
   } finally {
+    rejectPending(absentPath("AGENTS.md"));
     vi.useRealTimers();
     await test.close();
   }

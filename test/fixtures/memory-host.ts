@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { getSystemMessageText } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { fauxModel } from "@fungi.computer/mule/testing";
@@ -12,7 +13,11 @@ import {
   type HomeComputer,
 } from "../../src/home/host.js";
 import { memoryContract } from "../../src/memory/contract.js";
-import { memoryExtension, memoryGrant } from "../../src/memory/host.js";
+import {
+  memoryExtension,
+  memoryGrant,
+  type EverywhereMemoryHost,
+} from "../../src/memory/host.js";
 import type { ExtensionRosterV0 } from "@fungi.computer/shiitake/extensions";
 import { openAgent, run, sqliteOwner } from "./host.js";
 
@@ -25,6 +30,8 @@ export async function memoryFixture(
   options: {
     readIndex?: Parameters<typeof memoryExtension>[0];
     promptForRun?: ExtensionRosterV0["promptForRun"];
+    everywhere?: EverywhereMemoryHost;
+    execute?: Parameters<typeof fromTypedSandbox>[0]["execute"];
   } = {},
 ) {
   const store = sqliteOwner(databasePath);
@@ -32,15 +39,19 @@ export async function memoryFixture(
   const prompts: string[] = [];
   const tools: string[][] = [];
   const logs: string[] = [];
+  // Reopening committed storage must send a new message, not replay memory-1.
+  const requestPrefix = "memory-" + randomUUID();
   let sequence = 0;
-  const memory = memoryExtension(options.readIndex);
+  const memory = memoryExtension(options.readIndex, options.everywhere);
   const host = await openAgent(
     store.owner,
     {
       roster: [
         homeExtension({
           computers: {
-            outsider: () => false,
+            outsider: (run) => options.everywhere?.audience(run) === "outside",
+            offersFiles: (run) =>
+              options.everywhere?.audience(run) !== "outside",
             read: () => computers,
             chosen: memory.chosen,
           },
@@ -70,7 +81,9 @@ export async function memoryFixture(
       tools: {
         sources: [],
         modules: [],
-        sandbox: fromTypedSandbox({ execute: () => Promise.resolve(null) }),
+        sandbox: fromTypedSandbox({
+          execute: options.execute ?? (() => Promise.resolve(null)),
+        }),
         access: { grants: { files: "write" } },
       },
     },
@@ -100,7 +113,7 @@ export async function memoryFixture(
       faux.setResponses(responses);
       await Effect.runPromise(
         host.agent.session("garden").send("Hello", {
-          requestId: `memory-${String(++sequence)}`,
+          requestId: requestPrefix + "-" + String(++sequence),
           delivery: "followUp",
         }),
       );

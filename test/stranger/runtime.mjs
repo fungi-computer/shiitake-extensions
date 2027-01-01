@@ -68,7 +68,12 @@ assert.deepEqual(
   { setting: "off" },
 );
 assert.equal(memoryContract.commands.memory.scope, "session");
-assert.deepEqual(memoryGrant.capabilities, ["state", "prompt", "commands"]);
+assert.deepEqual(memoryGrant.capabilities, [
+  "state",
+  "prompt",
+  "commands",
+  "run_tools",
+]);
 const localMemory = memoryExtension();
 assert.equal(localMemory.extension.manifest.id, "botanical-memory");
 const hostedMemory = memoryExtension(

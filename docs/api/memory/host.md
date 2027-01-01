@@ -10,6 +10,45 @@
 
 ## Type Aliases
 
+### EverywhereMemoryHost
+
+```ts
+type EverywhereMemoryHost = Readonly<{
+  audience: (run) => "team" | "outside";
+  homeId: () => Promise<string | undefined>;
+  writer?: Readonly<{
+    owner: (run) => Promise<boolean>;
+    home: (run) => Promise<EverywhereMemoryFile | null>;
+  }>;
+}>;
+```
+
+Hosted memory separates private Home reads from outside last-confirmed notes.
+
+---
+
+### EverywhereMemoryFile
+
+```ts
+type EverywhereMemoryFile = Readonly<{
+  homeId: string;
+  read: (context) => Promise<
+    | Readonly<{
+        kind: "content";
+        content: string | null;
+      }>
+    | Readonly<{
+        kind: "too_large";
+      }>
+  >;
+  replace: (input, context) => Promise<void>;
+}>;
+```
+
+A host-bound, current EVERYWHERE file: callers cannot name another path.
+
+---
+
 ### LocalMemory
 
 ```ts
@@ -36,7 +75,7 @@ Hosts admit memory explicitly; it reads through the port Home hands it.
 ### memoryExtension()
 
 ```ts
-function memoryExtension(readIndex?): LocalMemory;
+function memoryExtension(readIndex?, everywhere?): LocalMemory;
 ```
 
 Agent notes, admitted by each host, never by the shared roster. Local defaults
@@ -45,9 +84,10 @@ already admitted on the chosen Home, as for their other files.
 
 #### Parameters
 
-| Parameter   | Type                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `readIndex` | (`port`) => \| ((`input`, `context`) => `Promise`\< \| \{ `path`: `string`; `content`: `string`; `offset`: `number`; `nextOffset`: `number` \| `null`; `truncated`: `boolean`; `file?`: \{ `computerId`: `string`; `path`: `string`; \}; `note?`: `"last saved copy; the Computer could not be asked"`; \} \| \{ `path`: `string`; `image`: \{ `mimeType`: `"image/jpeg"` \| `"image/png"` \| `"image/gif"` \| `"image/webp"`; `data`: `string`; `bytes`: `number`; `shrunk?`: `string`; \}; `file?`: \{ `computerId`: `string`; `path`: `string`; \}; `note?`: `"last saved copy; the Computer could not be asked"`; \}\>) \| `undefined` |
+| Parameter     | Type                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `readIndex`   | (`port`) => \| ((`input`, `context`) => `Promise`\< \| \{ `path`: `string`; `content`: `string`; `offset`: `number`; `nextOffset`: `number` \| `null`; `truncated`: `boolean`; `file?`: \{ `computerId`: `string`; `path`: `string`; \}; `note?`: `"last saved copy; the Computer could not be asked"`; \} \| \{ `path`: `string`; `image`: \{ `mimeType`: `"image/jpeg"` \| `"image/png"` \| `"image/gif"` \| `"image/webp"`; `data`: `string`; `bytes`: `number`; `shrunk?`: `string`; \}; `file?`: \{ `computerId`: `string`; `path`: `string`; \}; `note?`: `"last saved copy; the Computer could not be asked"`; \}\>) \| `undefined` |
+| `everywhere?` | `Readonly`\<\{ `audience`: (`run`) => `"outside"` \| `"team"`; `homeId`: () => `Promise`\<`string` \| `undefined`\>; `writer?`: `Readonly`\<\{ `owner`: (`run`) => `Promise`\<`boolean`\>; `home`: (`run`) => `Promise`\< \| `Readonly`\<\{ `homeId`: ...; `read`: ...; `replace`: ...; \}\> \| `null`\>; \}\>; \}\>                                                                                                                                                                                                                                                                                                                       |
 
 #### Returns
 

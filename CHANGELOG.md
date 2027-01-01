@@ -1,5 +1,17 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.24.0
+
+### Minor Changes
+
+- Changes since 0.23.10:
+
+  - fix(memory): qualify replay, installed grants and standalone startup
+  - fix(memory): retain sanitized causes when note prompts fall back
+  - fix(memory): retain sanitized causes for failed shared operations
+  - fix(memory): describe cached notes without claiming fresh reads
+  - feat(discord): share owner-authorized notes across channels
+
 ## 0.23.10
 
 ### Patch Changes

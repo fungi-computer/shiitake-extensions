@@ -26,6 +26,18 @@ an ordinary file reached without following a link.
 
 ---
 
+### everywhereMemoryPath
+
+```ts
+const everywhereMemoryPath: ".fungi/memory/EVERYWHERE.md" =
+  ".fungi/memory/EVERYWHERE.md";
+```
+
+Notes the owner intentionally shares with every conversation, including
+outsiders.
+
+---
+
 ### memoryIndexLimit
 
 ```ts

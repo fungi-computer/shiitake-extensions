@@ -347,3 +347,206 @@ it("follows Home on the next run and never guesses when no Home is selected", as
     await test.close();
   }
 });
+
+it("keeps the private index out of outside requests while recalling the last Home everywhere notes without any additional memory-file read", async () => {
+  let outside = false;
+  let reads = 0;
+  const unused = () => Promise.reject(new Error("Not used"));
+  const read: FilesPort["read"] = ({ path }) => {
+    if (path === index || path === ".fungi/memory/EVERYWHERE.md") reads++;
+    const content =
+      path === index
+        ? "- PRIVATE: Team-only checkpoint violet-heron"
+        : path === ".fungi/memory/EVERYWHERE.md"
+          ? "- Public preference: use plain picture styles"
+          : undefined;
+    return content === undefined
+      ? Promise.reject(absent())
+      : Promise.resolve({
+          path,
+          content,
+          offset: 0,
+          nextOffset: null,
+          truncated: false,
+        });
+  };
+  const test = await fixture(
+    [
+      {
+        name: "home",
+        attachmentId: "att_shared",
+        port: {
+          read,
+          readUnlinked: read,
+          list: unused,
+          glob: unused,
+          grep: unused,
+          replace: unused,
+        },
+      },
+    ],
+    undefined,
+    {
+      everywhere: {
+        audience: () => (outside ? "outside" : "team"),
+        homeId: () => Promise.resolve("att_shared"),
+      },
+    },
+  );
+  try {
+    await test.run();
+    const teamRequest = test.prompts.at(-1) ?? "";
+    const before = reads;
+    outside = true;
+    await test.run();
+    const outsideRequest = test.prompts.at(-1) ?? "";
+    expect(outsideRequest).toContain(
+      "Public preference: use plain picture styles",
+    );
+    expect(outsideRequest).not.toContain("violet-heron");
+    expect(outsideRequest).not.toContain("MEMORY.md");
+    expect(outsideRequest).not.toContain("computer://home");
+    expect(reads).toBe(before);
+    expect(teamRequest).toContain("violet-heron");
+    expect(teamRequest).toContain(
+      "Public preference: use plain picture styles",
+    );
+  } finally {
+    await test.close();
+  }
+});
+
+it("saves everywhere notes through the owner tool and publishes only their verified readback", async () => {
+  let content: string | null = null;
+  const fileCalls: string[] = [];
+  const results: unknown[] = [];
+  const test = await fixture([], undefined, {
+    everywhere: {
+      audience: () => "outside",
+      homeId: () => Promise.resolve("att_owner_home"),
+      writer: {
+        owner: () => Promise.resolve(true),
+        home: () =>
+          Promise.resolve({
+            homeId: "att_owner_home",
+            read: () => {
+              fileCalls.push("read");
+              return Promise.resolve({ kind: "content" as const, content });
+            },
+            replace: (input) => {
+              expect(content).toBe(input.expectedContent);
+              fileCalls.push("replace");
+              content = input.content;
+              return Promise.resolve();
+            },
+          }),
+      },
+    },
+    execute: async (request) => {
+      const save = request.bindings.memory?.replace;
+      if (save === undefined) throw new Error("Missing owner memory tool");
+      const result = await save({
+        expectedContent: null,
+        content: "- Prefer plain picture styles\n",
+      });
+      results.push(result);
+      return result;
+    },
+  });
+  try {
+    await test.run([
+      fauxAssistantMessage(fauxToolCall("execute", { code: "remember" }), {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("done"),
+    ]);
+    expect(fileCalls).toEqual(["read", "replace", "read"]);
+    expect(results).toEqual([{ kind: "saved" }]);
+    expect(content).toBe("- Prefer plain picture styles\n");
+    const before = fileCalls.length;
+    await test.run();
+    expect(test.prompts.at(-1)).toContain("Prefer plain picture styles");
+    expect(fileCalls).toHaveLength(before);
+  } finally {
+    await test.close();
+  }
+});
+
+it("keeps last-confirmed shared notes across a real SQLite reopen without reading Home, but never borrows another Home's notes", async () => {
+  const root = await mkdtemp(join(tmpdir(), "fungi-shared-memory-"));
+  const path = join(root, "agent.sqlite");
+  let content: string | null = null;
+  let reads = 0;
+  let selected: string | undefined = "home";
+  const everywhere = {
+    audience: () => "outside" as const,
+    homeId: () => Promise.resolve(selected),
+  };
+  try {
+    const outcomes: unknown[] = [];
+    const first = await fixture([], path, {
+      everywhere: {
+        ...everywhere,
+        writer: {
+          owner: () => Promise.resolve(true),
+          home: () =>
+            Promise.resolve({
+              homeId: "home",
+              read: () => {
+                reads++;
+                return Promise.resolve({ kind: "content" as const, content });
+              },
+              replace: (input) => {
+                content = input.content;
+                return Promise.resolve();
+              },
+            }),
+        },
+      },
+      execute: async ({ bindings }) => {
+        outcomes.push(
+          await bindings.memory?.replace?.({
+            expectedContent: null,
+            content: "PERSISTED_SHARED_NOTE",
+          }),
+        );
+        return null;
+      },
+    });
+    try {
+      await first.run([
+        fauxAssistantMessage(fauxToolCall("execute", { code: "memory" }), {
+          stopReason: "toolUse",
+        }),
+        fauxAssistantMessage("done"),
+      ]);
+      expect(outcomes).toMatchObject([{ kind: "saved" }]);
+    } finally {
+      await first.close();
+    }
+    const before = reads;
+    const next = await fixture([], path, { everywhere });
+    try {
+      await next.run();
+      expect(next.prompts.at(-1)).toContain("PERSISTED_SHARED_NOTE");
+      expect(next.prompts.at(-1)).not.toContain(
+        "The index as it was when this run started",
+      );
+      expect(reads).toBe(before);
+      selected = "other-home";
+      await next.run();
+      expect(next.prompts.at(-1)).not.toContain("PERSISTED_SHARED_NOTE");
+      expect(next.prompts.at(-1)).toContain(
+        "Shared notes have not been loaded yet",
+      );
+      selected = undefined;
+      await next.run();
+      expect(next.prompts.at(-1)).not.toContain("PERSISTED_SHARED_NOTE");
+      expect(reads).toBe(before);
+    } finally {
+      await next.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

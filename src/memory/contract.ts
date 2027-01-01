@@ -17,6 +17,9 @@ import { CatalogStep } from "../internal/catalog.js";
  */
 export const memoryIndexPath = ".fungi/memory/MEMORY.md";
 
+/** Notes the owner intentionally shares with every conversation, including outsiders. */
+export const everywhereMemoryPath = ".fungi/memory/EVERYWHERE.md";
+
 /** The most of the index one run loads; the rest stays in the file. */
 export const memoryIndexLimit = {
   /** UTF-8 bytes of the index. */

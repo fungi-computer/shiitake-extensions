@@ -1,9 +1,14 @@
+import { DatabaseSync } from "node:sqlite";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import {
   fauxAssistantMessage,
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
 import { expect, it } from "vitest";
 import { memoryFixture } from "./fixtures/memory-host.js";
+import { memoryExtension as liveMemoryExtension } from "./fixtures/memory-ec898e37df.js";
 
 const ask = [
   fauxAssistantMessage(fauxToolCall("execute", { code: "memory" }), {
@@ -492,5 +497,345 @@ it("content CAS rejects a changed note but is not replay identity after another 
     expect(writes).toBe(2);
   } finally {
     await test.close();
+  }
+});
+
+it("withholds a missing or unreadable stamp without opening Home and heals on the next Team read", async () => {
+  let outside = false;
+  let selected = "home";
+  let stamp: string | null = "original";
+  let unreadable = false;
+  let fileReads = 0;
+  let absent = false;
+  const everywhere = {
+    audience: () => (outside ? ("outside" as const) : ("team" as const)),
+    homeId: () => Promise.resolve(selected),
+    stamp: (_homeId: string, initialize: boolean) => {
+      if (unreadable)
+        return Promise.reject(new Error("Synthetic stamp outage"));
+      if (initialize && stamp === null) stamp = "healed";
+      return Promise.resolve(stamp);
+    },
+  };
+  const unused = () => Promise.reject(new Error("Not used"));
+  const read = ({ path }: { path: string }) => {
+    if (path === "AGENTS.md")
+      return Promise.reject(
+        Object.assign(new Error("Missing"), { code: "ENOENT" }),
+      );
+    fileReads++;
+    if (absent && path.endsWith("EVERYWHERE.md"))
+      return Promise.reject(
+        Object.assign(new Error("Absent"), { code: "ENOENT" }),
+      );
+    return Promise.resolve({
+      path,
+      content: path.endsWith("EVERYWHERE.md")
+        ? "CURRENT_SHARED_NOTES"
+        : "PRIVATE_NOTES",
+      offset: 0,
+      nextOffset: null,
+      truncated: false,
+    });
+  };
+  const test = await memoryFixture(
+    [
+      {
+        name: "Home",
+        attachmentId: "home",
+        port: {
+          read,
+          readUnlinked: read,
+          replace: unused,
+          list: unused,
+          glob: unused,
+          grep: unused,
+        },
+      },
+    ],
+    undefined,
+    { everywhere },
+  );
+  try {
+    await test.run();
+    outside = true;
+    await test.run();
+    expect(test.prompts.at(-1)).toContain("CURRENT_SHARED_NOTES");
+    const before = fileReads;
+    stamp = null;
+    await test.run();
+    expect(test.prompts.at(-1)).not.toContain("CURRENT_SHARED_NOTES");
+    expect(test.prompts.at(-1)).toContain("need a Team refresh");
+    unreadable = true;
+    await test.run();
+    expect(test.prompts.at(-1)).not.toContain("CURRENT_SHARED_NOTES");
+    expect(fileReads).toBe(before);
+    unreadable = false;
+    outside = false;
+    await test.run();
+    outside = true;
+    const refreshed = fileReads;
+    await test.run();
+    expect(test.prompts.at(-1)).toContain("CURRENT_SHARED_NOTES");
+    expect(test.prompts.at(-1)).not.toContain("PRIVATE_NOTES");
+    expect(stamp).toBe("healed");
+    expect(fileReads).toBe(refreshed);
+    selected = "other";
+    await test.run();
+    expect(test.prompts.at(-1)).not.toContain("CURRENT_SHARED_NOTES");
+    stamp = "changed-while-deselected";
+    selected = "home";
+    await test.run();
+    expect(test.prompts.at(-1)).not.toContain("CURRENT_SHARED_NOTES");
+    expect(test.prompts.at(-1)).toContain("need a Team refresh");
+    stamp = null;
+    absent = true;
+    outside = false;
+    await test.run();
+    outside = true;
+    const afterAbsent = fileReads;
+    await test.run();
+    expect(test.prompts.at(-1)).toContain("There are no saved notes yet.");
+    expect(test.prompts.at(-1)).not.toContain("CURRENT_SHARED_NOTES");
+    expect(fileReads).toBe(afterAbsent);
+  } finally {
+    await test.close();
+  }
+});
+
+it("retains pre-version unstamped copies with a visible refresh notice and heals them on a Team read", async () => {
+  const root = await mkdtemp(join(tmpdir(), "memory-stamp-upgrade-"));
+  const path = join(root, "agent.sqlite");
+  let outside = false;
+  let reads = 0;
+  const unused = () => Promise.reject(new Error("Not used"));
+  const read = ({ path }: { path: string }) => {
+    if (!path.endsWith("EVERYWHERE.md"))
+      return Promise.reject(
+        Object.assign(new Error("Absent"), { code: "ENOENT" }),
+      );
+    reads++;
+    return Promise.resolve({
+      path,
+      content: "PRE_VERSION_COPY",
+      offset: 0,
+      nextOffset: null,
+      truncated: false,
+    });
+  };
+  const computers = [
+    {
+      name: "Home",
+      attachmentId: "home",
+      port: {
+        read,
+        readUnlinked: read,
+        replace: unused,
+        list: unused,
+        glob: unused,
+        grep: unused,
+      },
+    },
+  ];
+  const everywhere = {
+    audience: () => (outside ? ("outside" as const) : ("team" as const)),
+    homeId: () => Promise.resolve("home"),
+  };
+  try {
+    const first = await memoryFixture(computers, path, { everywhere });
+    try {
+      await first.run();
+    } finally {
+      await first.close();
+    }
+    // Pre-stamp v1 shape: the retained notes row, without confirmation metadata.
+    const db = new DatabaseSync(path);
+    db.exec(
+      "DELETE FROM shiitake_extension_records WHERE collection = 'confirmation'",
+    );
+    db.close();
+    outside = true;
+    const next = await memoryFixture(computers, path, { everywhere });
+    try {
+      const before = reads;
+      await next.run();
+      expect(next.prompts.at(-1)).not.toContain("PRE_VERSION_COPY");
+      expect(next.prompts.at(-1)).toContain("need a Team refresh");
+      expect(reads).toBe(before);
+      const stored = new DatabaseSync(path);
+      try {
+        expect(
+          stored
+            .prepare(
+              "SELECT value_json FROM shiitake_extension_records WHERE collection = 'everywhere'",
+            )
+            .get()?.value_json,
+        ).toContain("PRE_VERSION_COPY");
+      } finally {
+        stored.close();
+      }
+      outside = false;
+      await next.run();
+      outside = true;
+      const refreshed = reads;
+      await next.run();
+      expect(next.prompts.at(-1)).toContain("PRE_VERSION_COPY");
+      expect(reads).toBe(refreshed);
+    } finally {
+      await next.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("does not resurrect a deleted note when a save readback arrives after a newer absence was published", async () => {
+  let content: string | null = null;
+  let stamp = "original";
+  let reads = 0;
+  const sampled = deferred<undefined>();
+  const held = deferred<{ kind: "content"; content: string | null }>();
+  const results: unknown[] = [];
+  const test = await memoryFixture([], undefined, {
+    everywhere: {
+      audience: () => "outside",
+      homeId: () => Promise.resolve("home"),
+      stamp: () => Promise.resolve(stamp),
+      writer: {
+        owner: () => Promise.resolve(true),
+        home: () =>
+          Promise.resolve({
+            homeId: "home",
+            read: () => {
+              reads++;
+              if (reads === 2) {
+                sampled.resolve(undefined);
+                return held.promise;
+              }
+              return Promise.resolve({ kind: "content" as const, content });
+            },
+            replace: (input) => {
+              content = input.content;
+              stamp = "save";
+              return Promise.resolve();
+            },
+          }),
+      },
+    },
+    execute: async ({ bindings }) => {
+      const saving = bindings.memory?.replace?.({
+        expectedContent: null,
+        content: "DELETED_DURING_READBACK",
+      });
+      await sampled.promise;
+      content = null;
+      stamp = "manual-delete";
+      expect(await bindings.memory?.read?.({})).toMatchObject({
+        value: { kind: "read", content: null },
+      });
+      held.resolve({ kind: "content", content: "DELETED_DURING_READBACK" });
+      results.push(await saving);
+      return null;
+    },
+  });
+  try {
+    await test.run(ask);
+    expect(results).toMatchObject([{ kind: "uncertain" }]);
+    await test.run();
+    expect(test.prompts.at(-1)).not.toContain("DELETED_DURING_READBACK");
+    expect(test.prompts.at(-1)).toContain("There are no saved notes yet.");
+  } finally {
+    held.resolve({ kind: "content", content: null });
+    await test.close();
+  }
+});
+
+it("opens newly written memory with the live ec898e37df host after rollback, preserving settings and notes", async () => {
+  const root = await mkdtemp(join(tmpdir(), "memory-live-rollback-"));
+  const path = join(root, "agent.sqlite");
+  let outside = false;
+  let memoryReads = 0;
+  const unused = () => Promise.reject(new Error("Not used"));
+  const read = ({ path }: { path: string }) => {
+    if (!path.endsWith("EVERYWHERE.md") && !path.endsWith("MEMORY.md"))
+      return Promise.reject(
+        Object.assign(new Error("Absent"), { code: "ENOENT" }),
+      );
+    memoryReads++;
+    return Promise.resolve({
+      path,
+      content: path.endsWith("EVERYWHERE.md")
+        ? "SHARED_NOTE_SURVIVES_LIVE_ROLLBACK"
+        : "PRIVATE_NOTE_STAYS_PRIVATE_ON_ROLLBACK",
+      offset: 0,
+      nextOffset: null,
+      truncated: false,
+    });
+  };
+  const computers = [
+    {
+      name: "Home",
+      attachmentId: "home",
+      port: {
+        read,
+        readUnlinked: read,
+        replace: unused,
+        list: unused,
+        glob: unused,
+        grep: unused,
+      },
+    },
+  ];
+  const everywhere = {
+    audience: () => (outside ? ("outside" as const) : ("team" as const)),
+    homeId: () => Promise.resolve("home"),
+  };
+  try {
+    const writer = await memoryFixture(computers, path, { everywhere });
+    try {
+      await writer.run();
+      expect(writer.prompts.at(-1)).toContain(
+        "SHARED_NOTE_SURVIVES_LIVE_ROLLBACK",
+      );
+      await writer.command("off");
+    } finally {
+      await writer.close();
+    }
+    outside = true;
+    const before = memoryReads;
+    const old = await memoryFixture(computers, path, {
+      everywhere,
+      memoryFactory: liveMemoryExtension,
+    });
+    try {
+      await old.run();
+      expect(old.prompts.at(-1)).not.toContain(
+        "SHARED_NOTE_SURVIVES_LIVE_ROLLBACK",
+      );
+      await old.command("on");
+      await old.run();
+      expect(old.prompts.at(-1)).toContain(
+        "SHARED_NOTE_SURVIVES_LIVE_ROLLBACK",
+      );
+      expect(old.prompts.at(-1)).not.toContain(
+        "PRIVATE_NOTE_STAYS_PRIVATE_ON_ROLLBACK",
+      );
+      expect(memoryReads).toBe(before);
+    } finally {
+      await old.close();
+    }
+    const forward = await memoryFixture(computers, path, { everywhere });
+    try {
+      await forward.run();
+      expect(forward.prompts.at(-1)).toContain(
+        "SHARED_NOTE_SURVIVES_LIVE_ROLLBACK",
+      );
+      expect(forward.prompts.at(-1)).not.toContain("need a Team refresh");
+      expect(memoryReads).toBe(before);
+    } finally {
+      await forward.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

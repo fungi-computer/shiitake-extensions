@@ -1,5 +1,18 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.24.1
+
+### Patch Changes
+
+- Changes since 0.24.0:
+
+  - fix(memory): keep stamped snapshots readable on rollback
+  - fix(memory): fence shared snapshots with Computer stamps
+
+- @fungi.computer/knapsack@0.7.10
+  - @fungi.computer/session-wire@0.3.16
+  - @fungi.computer/shiitake@0.36.14
+
 ## 0.24.0
 
 ### Minor Changes

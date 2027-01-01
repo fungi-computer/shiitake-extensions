@@ -41,6 +41,12 @@ export const memoryGrant: ExtensionGrantV0 = {
 
 const collections = {
   setting: defineCollection(MemorySetting, { key: () => "default" }),
+  // Separate confirmation metadata lets pre-stamp copies survive an upgrade
+  // without claiming freshness. Both rows publish in the same transaction.
+  confirmation: defineCollection(
+    Schema.Struct({ homeId: Schema.String, stamp: Schema.String }),
+    { key: () => "default" },
+  ),
   // A discardable last-confirmed projection, never another canonical memory.
   // Only an admitted Home read or a verified file save may refresh this row.
   everywhere: defineCollection(
@@ -260,6 +266,12 @@ export type EverywhereMemoryHost = Readonly<{
   audience: (run: RunIdentityV0) => "team" | "outside";
   /** Read the selected Home's identity only; never wake or open its files. */
   homeId: () => Promise<string | undefined>;
+  /** Hub metadata only. Initialize only for an admitted read, never outside loading. */
+  stamp: (
+    homeId: string,
+    initialize: boolean,
+    context: InvocationContext,
+  ) => Promise<string | null>;
   /** Optional owner-only file authority, rechecked before each operation. */
   writer?: Readonly<{
     /** Check the frozen caller against current owner and person policy. */
@@ -324,7 +336,29 @@ export function memoryExtension(
   // not be overwritten by an older read; no extra persisted version or queue.
   let lastSave = Symbol();
   const sharedStamps = new WeakMap<RunIdentityV0, symbol>();
+  const confirmations = new WeakMap<RunIdentityV0, string | null>();
+  const stamp = (
+    homeId: string,
+    initialize: boolean,
+  ): Promise<string | null> => {
+    if (everywhere === undefined) return Promise.resolve(null);
+    return answerWithin(
+      { service: "The shared-note stamp", ms: readLimitMs },
+      (signal) =>
+        everywhere.stamp(homeId, initialize, {
+          executionId: "memory-stamp",
+          deadlineAt: null,
+          signal,
+        }),
+    ).catch((cause: unknown) => {
+      Effect.runSync(
+        Effect.logWarning("memory.stamp", describeFailureChain(cause)),
+      );
+      return null;
+    });
+  };
   const extension = defineExtension({ id: memoryContract.id, version: "1.0.0" })
+    // Confirmation is additive metadata; the live host must still open this v1 ledger.
     .state({ version: 1, migrations: {}, collections })
     .define({
       catalog: catalog([
@@ -362,7 +396,19 @@ export function memoryExtension(
             const snapshot = Option.getOrNull(
               yield* ctx.state.everywhere.get("default"),
             );
-            const confirmed = snapshot !== null && snapshot.homeId === homeId;
+            const confirmation = Option.getOrNull(
+              yield* ctx.state.confirmation.get("default"),
+            );
+            const sameHome = snapshot !== null && snapshot.homeId === homeId;
+            const current =
+              homeId === undefined || !sameHome
+                ? null
+                : yield* Effect.promise(() => stamp(homeId, false));
+            const confirmed =
+              sameHome &&
+              current !== null &&
+              confirmation?.homeId === homeId &&
+              confirmation.stamp === current;
             const notes = confirmed ? snapshot.notes : null;
             return [
               {
@@ -373,8 +419,9 @@ export function memoryExtension(
                       !confirmed
                         ? {
                             kind: "unavailable",
-                            message:
-                              "Shared notes have not been loaded yet; do not infer that the file is absent.",
+                            message: sameHome
+                              ? "Shared notes need a Team refresh before they can be shown outside; no current copy was confirmed."
+                              : "Shared notes have not been loaded yet; do not infer that the file is absent.",
                           }
                         : notes === null
                           ? { kind: "absent" }
@@ -410,6 +457,13 @@ export function memoryExtension(
           let shared = sharedReads.get(run);
           if (shared === undefined) {
             sharedStamps.set(run, lastSave);
+            const selected = homeIds.get(run);
+            confirmations.set(
+              run,
+              selected === undefined
+                ? null
+                : yield* Effect.promise(() => stamp(selected, true)),
+            );
             shared = load(
               port.readUnlinked,
               `everywhere-memory/${run.workId}`,
@@ -425,22 +479,33 @@ export function memoryExtension(
             publicNotes.kind !== "unavailable" &&
             !published.has(run)
           ) {
-            yield* ctx
-              .transact(
-                Effect.gen(function* () {
-                  if (sharedStamps.get(run) !== lastSave) return;
-                  yield* ctx.state.everywhere.put({
-                    homeId,
-                    notes:
-                      publicNotes.kind === "absent"
-                        ? null
-                        : { text: publicNotes.text, cut: publicNotes.cut },
-                  });
-                }),
-              )
-              .pipe(
-                Effect.mapError((cause) => new ExtensionHookError({ cause })),
-              );
+            const observed = confirmations.get(run);
+            const current = yield* Effect.promise(() => stamp(homeId, false));
+            if (
+              observed !== null &&
+              observed !== undefined &&
+              observed === current
+            )
+              yield* ctx
+                .transact(
+                  Effect.gen(function* () {
+                    if (sharedStamps.get(run) !== lastSave) return;
+                    yield* ctx.state.confirmation.put({
+                      homeId,
+                      stamp: observed,
+                    });
+                    yield* ctx.state.everywhere.put({
+                      homeId,
+                      notes:
+                        publicNotes.kind === "absent"
+                          ? null
+                          : { text: publicNotes.text, cut: publicNotes.cut },
+                    });
+                  }),
+                )
+                .pipe(
+                  Effect.mapError((cause) => new ExtensionHookError({ cause })),
+                );
             published.add(run);
           }
           sections.push({
@@ -523,6 +588,7 @@ export function memoryExtension(
                     message:
                       "I haven't saved notes because this Agent has no ready Home Computer; choose Home in Settings and try again.",
                   };
+                let observed = await stamp(home.homeId, true);
                 const before = await home.read(context);
                 signal.throwIfAborted();
                 if (
@@ -551,6 +617,7 @@ export function memoryExtension(
                   writing = true;
                   await home.replace(edit, context);
                   signal.throwIfAborted();
+                  observed = await stamp(home.homeId, true);
                   const after = await home.read(context);
                   signal.throwIfAborted();
                   if (
@@ -565,9 +632,12 @@ export function memoryExtension(
                   content = after.content;
                 }
                 signal.throwIfAborted();
+                const current = await stamp(home.homeId, false);
                 const projected = await Effect.runPromise(
                   ctx.transact(
                     Effect.gen(function* () {
+                      if (observed === null || observed !== current)
+                        return false;
                       if (readAt !== lastSave) {
                         if (edit === undefined) return false;
                         const cached = Option.getOrNull(
@@ -585,6 +655,10 @@ export function memoryExtension(
                         )
                           return false;
                       }
+                      yield* ctx.state.confirmation.put({
+                        homeId: home.homeId,
+                        stamp: observed,
+                      });
                       yield* ctx.state.everywhere.put({
                         homeId: home.homeId,
                         notes:

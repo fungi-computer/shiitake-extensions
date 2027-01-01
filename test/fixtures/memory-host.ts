@@ -29,8 +29,10 @@ export async function memoryFixture(
   databasePath?: string,
   options: {
     readIndex?: Parameters<typeof memoryExtension>[0];
+    memoryFactory?: typeof memoryExtension;
     promptForRun?: ExtensionRosterV0["promptForRun"];
-    everywhere?: EverywhereMemoryHost;
+    everywhere?: Omit<EverywhereMemoryHost, "stamp"> &
+      Partial<Pick<EverywhereMemoryHost, "stamp">>;
     execute?: Parameters<typeof fromTypedSandbox>[0]["execute"];
   } = {},
 ) {
@@ -42,7 +44,17 @@ export async function memoryFixture(
   // Reopening committed storage must send a new message, not replay memory-1.
   const requestPrefix = "memory-" + randomUUID();
   let sequence = 0;
-  const memory = memoryExtension(options.readIndex, options.everywhere);
+  const memory = (options.memoryFactory ?? memoryExtension)(
+    options.readIndex,
+    options.everywhere === undefined
+      ? undefined
+      : {
+          ...options.everywhere,
+          stamp:
+            options.everywhere.stamp ??
+            (() => Promise.resolve("fixture-stamp")),
+        },
+  );
   const host = await openAgent(
     store.owner,
     {

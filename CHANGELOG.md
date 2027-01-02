@@ -1,5 +1,22 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.25.3
+
+### Patch Changes
+
+- Changes since 0.25.2:
+
+  - fix(agent): keep shared-memory prompt outside private chats
+  - fix(agent): spell out confirmed memory permission for each turn
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/mycelium@0.6.57
+  - @fungi.computer/session-wire@0.3.19
+  - @fungi.computer/shiitake@0.36.18
+  - @fungi.computer/knapsack@0.7.13
+
 ## 0.25.2
 
 ### Patch Changes

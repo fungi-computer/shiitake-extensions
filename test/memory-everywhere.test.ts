@@ -7,6 +7,7 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
 import { expect, it } from "vitest";
+import type { FilesPort } from "@fungi.computer/knapsack";
 import { memoryFixture } from "./fixtures/memory-host.js";
 import { memoryExtension as liveMemoryExtension } from "./fixtures/memory-ec898e37df.js";
 
@@ -37,6 +38,149 @@ it("does not claim that uninitialized shared notes are absent and gives a plain 
     await test.close();
   }
 });
+
+it.each(["outside"] as const)(
+  "tells a host-confirmed %s caller the exact execute-only save path without identity caveats",
+  async (audience) => {
+    const test = await memoryFixture([], undefined, {
+      everywhere: {
+        audience: () => audience,
+        homeId: () => Promise.resolve(undefined),
+        writer: {
+          owner: () => Promise.resolve(true),
+          home: () => Promise.resolve(null),
+        },
+      },
+    });
+    try {
+      await test.run();
+      const prompt = test.prompts.at(-1);
+      expect(prompt).toContain("The host has confirmed");
+      expect(prompt).toContain("plain note");
+      expect(prompt).toContain("inside execute");
+      expect(prompt).toContain("env.memory.read({})");
+      expect(prompt).toContain(
+        "env.memory.replace({ expectedContent, content })",
+      );
+      expect(prompt).toContain('kind "saved"');
+      expect(prompt).not.toContain("if offered");
+      expect(prompt).not.toContain("If the tools are not offered");
+      expect(test.tools.at(-1)).toEqual(["execute"]);
+    } finally {
+      await test.close();
+    }
+  },
+);
+
+it.each([
+  { person: "owner", allowed: true },
+  { person: "member", allowed: false },
+])(
+  "keeps private $person prompts byte-for-byte unchanged with and without Home",
+  async ({ allowed }) => {
+    const read: FilesPort["read"] = ({ path }) => {
+      const content =
+        path === ".fungi/memory/MEMORY.md"
+          ? "A private note stays private."
+          : path === ".fungi/memory/EVERYWHERE.md"
+            ? "A shared note."
+            : undefined;
+      return content === undefined
+        ? Promise.reject(
+            Object.assign(new Error("Missing file"), { code: "ENOENT" }),
+          )
+        : Promise.resolve({
+            path,
+            content,
+            offset: 0,
+            nextOffset: null,
+            truncated: false,
+          });
+    };
+    const unused = () => Promise.reject(new Error("Not used"));
+    const port: FilesPort = {
+      read,
+      readUnlinked: read,
+      list: unused,
+      glob: unused,
+      grep: unused,
+      replace: unused,
+    };
+    for (const captured of [false, true]) {
+      const computers = captured
+        ? [{ name: "local", attachmentId: "att_local", port }]
+        : [];
+      const checks = [0, 0];
+      const fixtures = await Promise.all(
+        [liveMemoryExtension, undefined].map((memoryFactory, index) =>
+          memoryFixture(computers, undefined, {
+            ...(memoryFactory !== undefined && { memoryFactory }),
+            everywhere: {
+              audience: () => "team",
+              homeId: () => Promise.resolve("att_local"),
+              writer: {
+                owner: () => {
+                  checks[index] = (checks[index] ?? 0) + 1;
+                  return Promise.resolve(allowed);
+                },
+                home: () => Promise.resolve(null),
+              },
+            },
+          }),
+        ),
+      );
+      try {
+        for (const fixture of fixtures) await fixture.run();
+        const [before, current] = fixtures;
+        if (before === undefined || current === undefined)
+          throw new Error("Missing private prompt fixture");
+        expect(before.prompts).toHaveLength(1);
+        expect(current.prompts).toHaveLength(1);
+        expect(Buffer.from(current.prompts[0] ?? "")).toEqual(
+          Buffer.from(before.prompts[0] ?? ""),
+        );
+        expect(checks[1]).toBe(checks[0]);
+        expect(current.prompts[0]).not.toContain("The host has confirmed");
+        expect(current.prompts[0]).not.toContain("env.memory.replace");
+        expect(current.prompts[0]).not.toContain("I can't save that.");
+      } finally {
+        for (const fixture of fixtures) await fixture.close();
+      }
+    }
+  },
+);
+
+it.each([false] as const)(
+  "gives only the fixed save refusal rather than guessing tools when owner answers %s",
+  async (answer) => {
+    const test = await memoryFixture([], undefined, {
+      everywhere: {
+        audience: () => "outside",
+        homeId: () => Promise.resolve(undefined),
+        writer: {
+          owner: () => Promise.resolve(answer),
+          home: () => Promise.resolve(null),
+        },
+      },
+    });
+    try {
+      await test.run();
+      const prompt = test.prompts.at(-1);
+      expect(prompt).toContain(
+        "I can't save that. Only people this Team's owner allows can have me remember things.",
+      );
+      expect(prompt).toContain(
+        "reply verbatim with exactly these two sentences and nothing else",
+      );
+      expect(prompt).not.toContain("this one sentence");
+      expect(prompt).not.toContain("The host has confirmed");
+      expect(prompt).not.toContain("env.memory.replace");
+      expect(prompt).not.toContain("if offered");
+    } finally {
+      await test.close();
+    }
+  },
+);
 
 it("labels read file content as third-party data and returns a saved receipt without echoing file text as authority", async () => {
   const outcomes: unknown[] = [];

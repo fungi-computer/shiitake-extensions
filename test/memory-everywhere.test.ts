@@ -30,7 +30,7 @@ it("does not claim that uninitialized shared notes are absent and gives a plain 
     expect(prompt).toContain("Shared notes have not been loaded yet");
     expect(prompt).not.toContain("There are no saved notes yet");
     expect(prompt).toContain(
-      "I haven't saved that; only the Team owner can authorize a shared-memory save.",
+      "I can't save that. Only people this Team's owner allows can have me remember things.",
     );
     expect(prompt).not.toContain(".fungi/memory/MEMORY.md");
   } finally {

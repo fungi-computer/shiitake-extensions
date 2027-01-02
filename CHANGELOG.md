@@ -1,5 +1,13 @@
 # @fungi.computer/shiitake-extensions
 
+## 0.25.0
+
+### Minor Changes
+
+- Changes since 0.24.2:
+
+  - feat(agent): authorize private owner work
+
 ## 0.24.2
 
 ### Patch Changes
